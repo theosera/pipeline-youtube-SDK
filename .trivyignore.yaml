@@ -16,6 +16,11 @@
 # 期限が切れると Trivy は再び当該 CVE を報告し、CI が赤に戻る。期限を延ばすときは
 # 「上流がまだ直していない」ことを再測してからにすること。惰性で延ばさない。
 
+# 2026-11-28 の再測（Trivy 0.70.0・DB 2026-11-28・linux/amd64・この一覧を使わずに測った）:
+# 今の FROM の python:3.15-slim@63bb298d に、下の 5 項目は残る。2026-11-29 に上流の今の
+# tag（RepoDigests は 08a4c22c）も測り、同じ 5 項目と CVE-2026-124851 が出た（上流はまだ
+# 直していない）⇒ 5 項目の期限を 2026-12-17 に延ばし、CVE-2026-124851 を足した（owner の決め）。
+
 vulnerabilities:
   - id: CVE-2025-47273
     statement: |
@@ -29,7 +34,7 @@ vulnerabilities:
 
       解消条件: 上流 python:3.15-slim が setuptools >= 78.1.1 を含む digest を
       publish し、その digest へ pin を張り替える。
-    expired_at: 2026-12-03
+    expired_at: 2026-12-17
 
   - id: GHSA-6v7p-g79w-8964
     statement: |
@@ -43,7 +48,7 @@ vulnerabilities:
 
       解消条件: 上流 python:3.15-slim が msgpack >= 1.2.1 を含む digest を
       publish し、その digest へ pin を張り替える。
-    expired_at: 2026-12-03
+    expired_at: 2026-12-17
 
   - id: CVE-2026-114613
     statement: |
@@ -63,7 +68,7 @@ vulnerabilities:
       CPython の 3.15 の枝の ensurepip は 26.3 だが、出ている 3.15.2 は 26.2.2 のまま
       （2026-11-09 に読んだ）⇒ 26.3 以上を同梱する版の python:3.15-slim が digest を
       publish したら、その digest へ pin を張り替える。
-    expired_at: 2026-12-03
+    expired_at: 2026-12-17
 
   # ── SDK Issue #156: pin 済み base image の urllib3 2.7.0 の HIGH 2 件 ──
   # 2026-10-09 に digest を f85c5697（amd64 は 10-06 作成）へ張り替え、Debian の 3 件
@@ -98,7 +103,7 @@ vulnerabilities:
 
       解消条件: 上流 python:3.15-slim が urllib3 >= 2.8.0 を含む digest を publish し、
       その digest へ pin を張り替える。
-    expired_at: 2026-12-03
+    expired_at: 2026-12-17
 
   - id: CVE-2026-97689
     statement: |
@@ -107,4 +112,18 @@ vulnerabilities:
       見逃している内容: CVE-2026-97687 と同じ。
 
       解消条件: CVE-2026-97687 と同じ。
-    expired_at: 2026-12-03
+    expired_at: 2026-12-17
+
+  - id: CVE-2026-124851
+    statement: |
+      libzstd1 1.5.7+dfsg-1 (fixed: 1.5.7+dfsg-1+deb13u1) — Zstandard の未初期化バッファによる情報の漏れ。
+
+      見逃している内容: pin 済み base image（python:3.15-slim@63bb298d・debian 13.8）の OS パッケージ。
+      2026-11-24 に公開され、2026-11-26 の main の CI（Docker base image scan）が報告した。
+      Debian の直し（deb13u1）は出ているが、上流 python:3.15-slim の今の tag（2026-11-29 に
+      Trivy 0.70.0 で測った・RepoDigests は 08a4c22c）にもまだ入っていない。このリポの変更では
+      動かせない。悪用の条件と、capture image の実行時にこの libzstd が読み込まれるかは未評価。
+
+      解消条件: 上流 python:3.15-slim が libzstd1 >= 1.5.7+dfsg-1+deb13u1 を含む digest を
+      publish し、その digest へ pin を張り替える。
+    expired_at: 2026-12-17
