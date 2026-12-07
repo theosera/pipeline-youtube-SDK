@@ -59,8 +59,10 @@ jobs:
     name: Publish GitHub Release
     needs: build
     # Publish on tag push OR on workflow_dispatch when a v* tag is provided as input.
+    # The tag-ref branch is scoped to push events: a manual run started on a tag
+    # ref with a blank tag input must stay build-only, as the input says.
     if: >-
-      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && startsWith(inputs.tag, 'v'))
     runs-on: ubuntu-latest
     permissions:
