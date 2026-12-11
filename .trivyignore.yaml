@@ -35,18 +35,29 @@
 #   CVE-2026-97687・CVE-2026-97689: pip 26.3 の vendor の urllib3 は 2.8.0（直しの版 2.8.0）
 #   CVE-2026-124851: libzstd1 は 1.5.7+dfsg-1+deb13u1（直しの版）
 # CVE-2025-47273 は両方に残る（pip 26.3 の vendor.txt が setuptools==70.3.0 を抱える）⇒ 残す。
+# 2026-12-11 に、穴のあるコードが image に無いことを確かめ、期限を 2027-03-17 に延ばした
+# （owner の決め・下の statement）。
 
 vulnerabilities:
   - id: CVE-2025-47273
     statement: |
       setuptools 70.3.0 (fixed: 78.1.1) — PackageIndex の Path Traversal。
 
-      見逃している内容: pin 済み base image の site-packages に古い setuptools が
-      同梱されている。悪用には setuptools の PackageIndex (パッケージ取得系)
-      コードパスを走らせる必要がある。capture image の実行時エントリは
-      yt-dlp / ffmpeg / gif2webp であり、実行時に pip / setuptools の
-      パッケージ取得は行わない。それでも「入っている」ことは事実なので消さずに記録する。
+      見逃している内容: Trivy は pin 済み base image（python:3.15-slim@41ffdbb4）の
+      Target "Python" で setuptools 70.3.0 を報告する（PkgPath は空）。出どころは同梱の
+      pip 26.3 で、`pip/_vendor/vendor.txt` の `setuptools==70.3.0` と、同梱の SBOM
+      `pip/_vendor/bom.cdx.json` の `pkg:pypi/setuptools@70.3.0` に名と版が載っている。
+      image の中に単体の setuptools は無い（`import setuptools` は失敗する・
+      setuptools の名のファイルも無い・2026-12-11 に base の image で確かめた）。
+      pip 26.3 の wheel が setuptools から抱えているのは `pip/_vendor/pkg_resources/`
+      （`__init__.py` と LICENSE）だけで、`pip/_vendor/setuptools/` と `package_index`
+      の名のファイルは無い（2026-12-11 に PyPI の wheel の一覧で確かめた）
+      ⇒ 穴のある PackageIndex（`setuptools/package_index.py`）は image に入っていない。
+      capture image の実行時エントリは yt-dlp / ffmpeg / gif2webp で、実行時に pip で
+      パッケージを取得することもない。上流の pip の最新（26.3.1）と main の枝の
+      vendor.txt も `setuptools==70.3.0` のまま（2026-12-11 に読んだ）。
 
-      解消条件: 上流 python:3.15-slim が setuptools >= 78.1.1 を含む digest を
-      publish し、その digest へ pin を張り替える。
-    expired_at: 2026-12-17
+      解消条件: pip が setuptools >= 78.1.1 を vendor する版を出し、その pip を同梱する
+      python:3.15-slim の digest へ pin を張り替える。期限の前に、この一覧を使わずに
+      base と capture image を測り直す。
+    expired_at: 2027-03-17
