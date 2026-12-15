@@ -848,12 +848,51 @@ mask() {
       if (triple in legacy_folds) { folded_letter = legacy_folds[triple]; return 3 }
       return 0
     }
+    # Treat a redacted element name as confidential. Cover its physical
+    # line, including direct text, and any continuation of the start tag.
+    # Only suppress output: leave the existing scanners and fence data intact.
+    function covered_name(at, last, mark,    k) {
+      if (value_bytes[at] == "/") at++
+      while (at <= last && value_bytes[at] ~ /^[A-Za-z0-9_.:-]$/) at++
+      if (at + length(mark) - 1 > last) return 0
+      for (k = 0; k < length(mark); k++)
+        if (value_bytes[at + k] != substr(mark, k + 1, 1)) return 0
+      return 1
+    }
+    function cover_segments(n,    i, c, part, mark) {
+      mark = "***MASKED***"
+      if (!cover_lines && (!index(value, "<") || !index(value, mark))) return
+      part = 1
+      for (i = 1; i <= n; i++) {
+        c = value_bytes[i]
+        if (c == "\r") {
+          part++
+          if (cover_lines) cover_lines--
+          continue
+        }
+        if (c == "<" && (!cover_lines || !cover_quote) && covered_name(i + 1, n, mark)) {
+          cover_lines = 32
+          cover_quote = ""
+        }
+        if (!cover_lines) continue
+        covered[part] = 1
+        if (cover_quote != "") {
+          if (c == cover_quote) cover_quote = ""
+        } else if (c == "\042" || c == "\047") cover_quote = c
+        else if (c == ">") cover_lines = 0
+      }
+      # A final CR and the following LF count as one physical break.
+      if (cover_lines && (!n || value_bytes[n] != "\r")) cover_lines--
+    }
     function legacy_cleanup(    i, j, c, n, width) {
       for (j = 1; j <= clean_used; j++) delete clean_parts[j]
-      for (j = 1; j <= clean_segments; j++) { delete clean_starts[j]; delete clean_ends[j] }
+      for (j = 1; j <= clean_segments; j++) {
+        delete clean_starts[j]; delete clean_ends[j]; delete covered[j]
+      }
       clean_used = 0; clean_segments = 1; clean_starts[1] = 1
       clean_chunk = ""; clean_chunk_size = 0
       n = split(value, value_bytes, "")
+      cover_segments(n)
       for (i = 1; i <= n; i++) {
         c = value_bytes[i]
         if (legacy_state && legacy_state != 4 && c == "\r" && ++legacy_cr >= 32) legacy_opaque()
@@ -949,6 +988,7 @@ mask() {
       id_text = ""; id_text_size = 0; id_skip = 0
     }
     function clean_segment(segment,    j) {
+      if (segment in covered) { id_put("***MASKED***"); return }
       for (j = clean_starts[segment]; j <= clean_ends[segment]; j++) id_put(clean_parts[j])
     }
     function render(    j) {
