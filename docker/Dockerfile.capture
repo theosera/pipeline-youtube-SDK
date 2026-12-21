@@ -16,7 +16,7 @@
 # ecosystem (.github/dependabot.yml) opens a PR when a newer 3.15-slim digest
 # ships, so security updates still flow despite the pin. Update the tag and the
 # digest together; re-resolve via `docker buildx imagetools inspect python:3.15-slim`.
-FROM python:3.15-slim@sha256:41ffdbb4535cfbbf0217721cee1e491b961b3e72f2bd53b5504317a11f3ad381 AS base
+FROM python:3.15-slim@sha256:edf7a1601bb0a16398470e692a3461bd80d83507b1ca2b7a2715382d867478b4 AS base
 
 # Pin tool versions so image builds are reproducible. yt-dlp releases
 # frequently — bump explicitly after testing against current YouTube
