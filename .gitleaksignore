@@ -4,3 +4,7 @@
 # Public iOS-app InnerTube API key — it ships in the YouTube iOS app and is
 # documented as such next to INNERTUBE_API_KEY in innertube.py.
 b7632b70832ce0acb6c763c8a465f3b4d567a0fa:pipeline_youtube/transcript/innertube.py:gcp-api-key:45
+
+# Made-up bearer value (a plain character sequence) in a test of the egress
+# guard, which has to see an Authorization header to prove that it stops one.
+5a8df5dcf1ca8112791142a79d0814cd7848d9bf:tests/test_block_secret_egress.py:curl-auth-header:109

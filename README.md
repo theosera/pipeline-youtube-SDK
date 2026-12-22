@@ -73,7 +73,7 @@ uv sync
 # commit の前の検査 (ruff など・gitleaks による秘密情報スキャン) を手元で回す — 任意。
 #   uv run python -m pre_commit run              # staged の変更だけ
 #   uv run python -m pre_commit run --all-files  # ruff などはリポ全体を見る
-# ⚠️ gitleaks は --all-files でも staged の変更しか見ない (`gitleaks protect --staged`)。
+# ⚠️ gitleaks は --all-files でも staged の変更しか見ない (`gitleaks git --staged`)。
 #   リポの履歴の秘密スキャンは CI の Secret scan (gitleaks) ジョブが必ず走らせる。
 #   手元で同じものを回すなら: uv run python -m pre_commit run gitleaks-ci --hook-stage manual
 # git hook としては入れない: リポで追跡しているディレクトリを hook の置き場にすると、
