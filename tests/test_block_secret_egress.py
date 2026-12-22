@@ -262,7 +262,7 @@ class TestDenyMessageIsActionable:
     def test_deny_tells_the_caller_what_to_do_next(self):
         reason = _verdict("perl -e '...' .env")
         assert reason is not None
-        assert "手動で実行" in reason
+        assert "owner に確認" in reason
 
 
 class TestCodeEnvAccessorsAreNotSecretFiles:
