@@ -8,6 +8,7 @@ from stdout: a deny prints a JSON decision, an allow prints nothing.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -45,6 +46,16 @@ def _verdict(command: str) -> str | None:
     assert decision["permissionDecision"] == "deny"
     reason: str = decision["permissionDecisionReason"]
     return reason
+
+
+def _run_raw(payload: bytes, lc_all: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        [sys.executable, str(HOOK)],
+        input=payload,
+        capture_output=True,
+        env={**os.environ, "LC_ALL": lc_all},
+        check=False,
+    )
 
 
 class TestInterpreterBypasses:
@@ -238,24 +249,49 @@ class TestCopyAllowListTakesNoOptions:
         assert _verdict(f"cp .env.{suffix} .env") is None
 
 
-class TestHookFailsOpen:
-    """Inverting the *decision* default must not invert the *failure* default.
+class TestUnreadableInputIsDenied:
+    """A call the guard cannot read is a call it cannot judge, so it is denied.
 
-    A broken hook still allows: a logging layer that cannot run must not stop
-    the user's work.
+    Crashes and timeouts never reach this code; `onFailure: "block"` in
+    `.claude/settings.json` stops the call for those.
     """
 
-    @pytest.mark.parametrize("payload", ["{not json", "", "{}", '{"tool_input": {}}'])
-    def test_malformed_input_is_silent_and_exits_zero(self, payload: str):
-        result = subprocess.run(
-            [sys.executable, str(HOOK)],
-            input=payload,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+    @pytest.mark.parametrize("lc_all", ["C", "en_US.UTF-8"])
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            b"",
+            b"{not json",
+            b'{"tool_input": {"command": "echo \xff\xfe"}}',
+            b"[1]",
+            b"{}",
+            b'{"tool_input": "x"}',
+            b'{"tool_input": {}}',
+            b'{"tool_input": {"command": 5}}',
+            pytest.param(b"[" * 200_000, id="nested too deeply to parse"),
+        ],
+    )
+    def test_unreadable_input_is_denied(self, payload: bytes, lc_all: str):
+        result = _run_raw(payload, lc_all)
+        assert result.returncode == 0, result.stderr
+        decision = json.loads(result.stdout)["hookSpecificOutput"]
+        assert decision["permissionDecision"] == "deny"
+        assert "owner に確認" in decision["permissionDecisionReason"]
+
+    def test_empty_command_is_silent(self):
+        result = _run_raw(b'{"tool_input": {"command": ""}}', "C")
         assert result.returncode == 0
-        assert result.stdout.strip() == ""
+        assert result.stdout == b""
+
+    def test_settings_block_the_call_when_the_guard_cannot_finish(self):
+        settings = json.loads((HOOK.parents[1] / "settings.json").read_text(encoding="utf-8"))
+        guards = [
+            (group.get("matcher"), hook.get("if"), hook.get("onFailure"), hook.get("timeout"))
+            for group in settings["hooks"]["PreToolUse"]
+            for hook in group["hooks"]
+            if HOOK.name in hook.get("command", "")
+        ]
+        assert guards == [("Bash", None, "block", 30)]
 
 
 class TestDenyMessageIsActionable:

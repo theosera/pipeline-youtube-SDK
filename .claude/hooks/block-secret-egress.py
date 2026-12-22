@@ -7,7 +7,8 @@
 
 入力: stdin に PreToolUse の JSON ({"tool_input": {"command": ...}})。
 出力: ブロック時のみ hookSpecificOutput.permissionDecision="deny" を stdout に出力し exit 0。
-      許可時は無出力で exit 0 (hook 失敗は作業を止めない fail-open)。
+      許可時は無出力で exit 0。命令を読み取れない入力は deny (判定できないものは通さない)。
+      hook 自身の失敗と時間切れは settings.json の onFailure: "block" が呼び出しを止める。
 
 設計: 拒否は以下に限定する。
   (A) コマンド文字列に **リテラルの秘密** ($VAR 参照は許可 = 値ではない)。
@@ -182,12 +183,26 @@ def deny(reason: str) -> None:
     sys.exit(0)
 
 
-def main() -> int:
+def _read_command() -> str | None:
+    """stdin の JSON から命令の文字列を返す。読み取れなければ None。
+
+    locale に左右されないよう、byte のまま受けて UTF-8 として厳密に読む。
+    """
     try:
-        payload = json.loads(sys.stdin.read() or "{}")
-    except (ValueError, OSError):
+        payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+        cmd = payload["tool_input"]["command"]
+    except (ValueError, OSError, KeyError, TypeError, RecursionError):
+        return None
+    return cmd if isinstance(cmd, str) else None
+
+
+def main() -> int:
+    cmd = _read_command()
+    if cmd is None:
+        deny(
+            "命令を読み取れず、判定できませんでした (egress guard)。⛔ 打ち直さず owner に確認してください。"
+        )
         return 0
-    cmd = (payload.get("tool_input") or {}).get("command") or ""
     if not cmd:
         return 0
 

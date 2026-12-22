@@ -10,7 +10,8 @@
           {
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/block-secret-egress.py\"",
-            "timeout": 10,
+            "timeout": 30,
+            "onFailure": "block",
             "statusMessage": "secret egress ガード"
           }
         ]
