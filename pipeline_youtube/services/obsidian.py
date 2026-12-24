@@ -114,7 +114,13 @@ def resolve_unique_path(folder: Path, base_name: str, ext: str = ".md") -> Path:
 
 
 def _escape_yaml(s: str | None) -> str:
-    """YAML-safe escape, matching pipeline/storage.ts escapeFrontmatter."""
+    """YAML-safe escape, based on pipeline/storage.ts escapeFrontmatter.
+
+    Every frontmatter value goes through here, so a value stays plain text for
+    whatever reads the note afterwards: template delimiters are separated with a
+    space. Each half is handled on its own, because the note body follows in the
+    same file, and last, because dropping ``\\r`` can bring two halves together.
+    """
     if not s:
         return ""
     return (
@@ -123,6 +129,8 @@ def _escape_yaml(s: str | None) -> str:
         .replace("\n", " ")
         .replace("\r", "")
         .replace("---", "\\-\\-\\-")
+        .replace("<%", "< %")
+        .replace("%>", "% >")
     )
 
 
@@ -243,7 +251,8 @@ def upsert_frontmatter_field(md_text: str, key: str, value: str) -> str:
         return md_text
     head = md_text[: end + 1]
     tail = md_text[end + 1 :]
-    line = _FRONTMATTER_FIELD_TEMPLATE.format(key=key, value=_escape_yaml(value))
+    safe_value = strip_invisibles(value)[0]
+    line = _FRONTMATTER_FIELD_TEMPLATE.format(key=key, value=_escape_yaml(safe_value))
     existing = re.compile(rf"^{re.escape(key)}:.*$", re.MULTILINE)
     if existing.search(head):
         head = existing.sub(line, head, count=1)
