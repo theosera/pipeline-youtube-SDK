@@ -298,6 +298,7 @@ class TestTextOutsideCodeIsText:
             "> ```\n<x>\n> ```",
             "a\n    ~~~\n    <x>\n    ~~~",
             "a\n    ```\n    <x>\n\n    ```",
+            "a\n    ```\n    <x>\n    \n    ```",
             "a\n    ```\n    b ``` <x>\n    ```",
             "$$\n```\n$$\n<x>\n```",
             "a ` b\n<x> ` c",
