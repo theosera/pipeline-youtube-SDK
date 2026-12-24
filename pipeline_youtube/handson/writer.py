@@ -8,7 +8,8 @@ by ``validate_chapter_body``, not written), filenames go through
 truncation), frontmatter uses only allowlisted ``extra`` keys, and bodies
 pass ``validate_chapter_body`` with an empty asset allowlist — any embed
 the model hallucinated is dropped; the step's capture clip embed is
-appended deterministically afterwards, from our own generated path.
+added deterministically afterwards, and the assembled body is validated
+once more with that one embed allowed.
 
 Lossless guarantees live here too: an assigned insight whose timestamp
 stamp is missing from a step body gets a deterministic callout appended,
@@ -91,9 +92,12 @@ def write_step_note(
         f"({video.watch_url}&t={step.start_sec})"
     )
     parts = [range_line]
+    allowed: frozenset[str] = frozenset()
     if capture_embed:
+        allowed = frozenset({capture_embed})
         parts.append(f"![[{capture_embed}]]")
     parts.append(validated.strip())
+    assembled = validate_chapter_body("\n\n".join(parts), allowed)
 
     fm = build_frontmatter(
         dt=run_time,
@@ -108,7 +112,7 @@ def write_step_note(
     )
     target = handson_dir / chapter_filename(step.index, label)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(fm + "\n" + "\n\n".join(parts) + "\n", encoding="utf-8")
+    target.write_text(fm + "\n" + assembled + "\n", encoding="utf-8")
     return target
 
 

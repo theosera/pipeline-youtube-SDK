@@ -10,8 +10,9 @@
   6. realpath() check for symlink-based escape
   7. Path length cap (500 chars)
 
-Any violation returns FALLBACK_PATH. This mirrors the TypeScript
-implementation's security guarantees byte-for-byte.
+Any violation returns FALLBACK_PATH. The checks mirror the TypeScript
+implementation; the return value differs in one point: the decoded form is only
+checked, and the caller gets its own spelling back.
 """
 
 from __future__ import annotations
@@ -38,6 +39,10 @@ def ensure_safe_path(proposed: str | None, *, vault_root: Path) -> str:
     ``vault_root`` is injected by the caller (``runtime.vault_root``). It is
     normalized (expanduser/resolve) so the prefix/realpath checks below compare
     against a resolved absolute path.
+
+    Percent sequences are kept as given: both the decoded form and ``proposed``
+    itself have to pass, and only the latter is returned, so the result holds no
+    character that the caller had already removed from the name.
     """
     if not proposed or not isinstance(proposed, str):
         return FALLBACK_PATH
@@ -54,12 +59,19 @@ def ensure_safe_path(proposed: str | None, *, vault_root: Path) -> str:
     except Exception:
         decoded = proposed
 
-    # Phase 1: reject absolute paths (/, \, ~, drive letter)
-    if _ABSOLUTE_PATH_RE.match(decoded):
+    if _checked_path(decoded, vault_root) is None:
         return FALLBACK_PATH
+    return _checked_path(proposed, vault_root) or FALLBACK_PATH
+
+
+def _checked_path(path: str, vault_root: Path) -> str | None:
+    """Run phases 1-7 on one spelling of a path; None on violation."""
+    # Phase 1: reject absolute paths (/, \, ~, drive letter)
+    if _ABSOLUTE_PATH_RE.match(path):
+        return None
 
     # Phase 2: remove control chars and null bytes
-    no_control = _CONTROL_CHARS_RE.sub("", decoded)
+    no_control = _CONTROL_CHARS_RE.sub("", path)
 
     # Phase 3: NFC normalization (unify NFC/NFD on macOS HFS+)
     normalized = unicodedata.normalize("NFC", no_control)
@@ -67,24 +79,24 @@ def ensure_safe_path(proposed: str | None, *, vault_root: Path) -> str:
     # Phase 4: split segments, reject any '..'
     segments = _PATH_SPLIT_RE.split(normalized)
     if any(seg == ".." for seg in segments):
-        return FALLBACK_PATH
+        return None
 
     # Filter '.' and empty segments, rejoin with os.sep
     filtered = [seg for seg in segments if seg not in (".", "")]
     if not filtered:
-        return FALLBACK_PATH
+        return None
     sanitized = os.sep.join(filtered)
 
     # Phase 7 (early length check, before resolve to avoid OS-level issues)
     if len(sanitized) > MAX_PATH_LENGTH:
-        return FALLBACK_PATH
+        return None
 
     # Phase 5: resolve() + prefix check against vault_root
     try:
         resolved = (vault_root / sanitized).resolve(strict=False)
         resolved.relative_to(vault_root)
     except (ValueError, OSError):
-        return FALLBACK_PATH
+        return None
 
     # Phase 6: realpath check if the path already exists (symlink defense)
     if resolved.exists():
@@ -93,7 +105,7 @@ def ensure_safe_path(proposed: str | None, *, vault_root: Path) -> str:
             real_vault = Path(os.path.realpath(vault_root))
             real.relative_to(real_vault)
         except ValueError:
-            return FALLBACK_PATH
+            return None
         except OSError:
             # realpath failed; Phase 5 prefix check is sufficient
             pass

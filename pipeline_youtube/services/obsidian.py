@@ -21,6 +21,12 @@ from .confusables import strip_invisibles
 
 _FILENAME_UNSAFE_RE = re.compile(r'[\\/:*?"<>|]')
 _WHITESPACE_RE = re.compile(r"\s+")
+# Names end up inside ``![[…]]`` targets, where a doubled bracket is a delimiter.
+# A single one (``[LLM] Talk``) is kept: there the name is followed by ``/file``.
+_DOUBLED_BRACKET_RE = re.compile(r"([\[\]])\1+")
+# ``ensure_safe_path`` also checks the percent-decoded form of a path, so an
+# encoded separator gets the same treatment as a literal one.
+_ENCODED_SEPARATOR_RE = re.compile(r"%(?:2f|5c)", re.IGNORECASE)
 
 
 def sanitize_title_for_filename(raw: str | None) -> str:
@@ -39,6 +45,8 @@ def sanitize_title_for_filename(raw: str | None) -> str:
         return ""
     cleaned, _ = strip_invisibles(raw)
     cleaned = _FILENAME_UNSAFE_RE.sub(" ", cleaned)
+    cleaned = _ENCODED_SEPARATOR_RE.sub(" ", cleaned)
+    cleaned = _DOUBLED_BRACKET_RE.sub(r"\1", cleaned)
     cleaned = _WHITESPACE_RE.sub(" ", cleaned)
     return cleaned.strip()
 
