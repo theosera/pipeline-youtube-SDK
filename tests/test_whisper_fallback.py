@@ -6,11 +6,16 @@ download or model inference happens.
 
 from __future__ import annotations
 
-from types import ModuleType
+import stat
+import sys
+import tempfile
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from pipeline_youtube.transcript import whisper_fallback as whisper_mod
 from pipeline_youtube.transcript.base import TranscriptNotAvailable, TranscriptSource
 from pipeline_youtube.transcript.whisper_fallback import (
     _noop_lock,
@@ -75,7 +80,7 @@ class TestFetchWhisper:
             ),
             patch("pipeline_youtube.transcript.whisper_fallback._BACKEND", "openai"),
             patch(
-                "pipeline_youtube.transcript.whisper_fallback._ensure_tmp",
+                "pipeline_youtube.transcript.whisper_fallback._guard_audio_duration",
                 side_effect=AssertionError("Missing runtime must fail before audio setup"),
             ),
             pytest.raises(TranscriptNotAvailable, match="^whisper_not_installed$"),
@@ -88,7 +93,7 @@ class TestFetchWhisper:
             patch.dict("sys.modules", {"mlx_whisper": None}),
             patch("pipeline_youtube.transcript.whisper_fallback._BACKEND", "mlx"),
             patch(
-                "pipeline_youtube.transcript.whisper_fallback._ensure_tmp",
+                "pipeline_youtube.transcript.whisper_fallback._guard_audio_duration",
                 side_effect=AssertionError("Missing runtime must fail before audio setup"),
             ),
             pytest.raises(TranscriptNotAvailable, match="^mlx_whisper_not_installed$"),
@@ -149,23 +154,6 @@ class TestFetchWhisper:
 
     @patch("pipeline_youtube.transcript.whisper_fallback._download_audio")
     @patch("pipeline_youtube.transcript.whisper_fallback._run_whisper")
-    def test_cleanup_audio_file(self, mock_run, mock_download, tmp_path):
-        """Audio file is deleted after transcription, even on success."""
-        audio_file = tmp_path / "whisper_test.mp3"
-        audio_file.write_text("fake")
-        mock_download.return_value = audio_file
-        mock_run.return_value = [{"start": 0, "end": 1, "text": "ok"}]
-
-        with (
-            patch("pipeline_youtube.transcript.whisper_fallback._BACKEND", "openai"),
-            patch.dict("sys.modules", {"whisper": MagicMock()}),
-        ):
-            fetch_whisper("test", ["ja"])
-
-        assert not audio_file.exists()
-
-    @patch("pipeline_youtube.transcript.whisper_fallback._download_audio")
-    @patch("pipeline_youtube.transcript.whisper_fallback._run_whisper")
     def test_empty_languages_auto_detects(self, mock_run, mock_download, tmp_path):
         """When languages list is empty, language hint is None (auto-detect)."""
         audio_file = tmp_path / "test.mp3"
@@ -181,3 +169,64 @@ class TestFetchWhisper:
 
         assert result.language is None
         mock_run.assert_called_once_with(audio_file, language=None)
+
+
+class _FakeYDL:
+    """Writes one file at the requested output template, as yt-dlp would."""
+
+    def __init__(self, opts):
+        self.template = opts["outtmpl"]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return None
+
+    def download(self, _urls):
+        Path(self.template.replace("%(ext)s", "mp3")).write_text("new audio", encoding="utf-8")
+
+
+class TestAudioFolder:
+    @pytest.fixture(autouse=True)
+    def _runtime(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(whisper_mod, "_BACKEND", "openai")
+        monkeypatch.setitem(sys.modules, "whisper", MagicMock())
+        monkeypatch.setitem(sys.modules, "yt_dlp", SimpleNamespace(YoutubeDL=_FakeYDL))
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+        monkeypatch.setattr(whisper_mod, "_guard_audio_duration", lambda _id: None)
+
+    def _fetch(self, monkeypatch, segments):
+        seen: list[Path] = []
+
+        def _run(path, language=None):
+            assert path.read_text(encoding="utf-8") == "new audio"
+            assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+            seen.append(path)
+            return segments
+
+        monkeypatch.setattr(whisper_mod, "_run_whisper", _run)
+        return seen
+
+    def test_each_download_has_a_private_folder_that_is_removed(self, monkeypatch, tmp_path):
+        seen = self._fetch(monkeypatch, [{"start": 0, "end": 1, "text": "ok"}])
+        fetch_whisper("x", ["ja"])
+        fetch_whisper("x", ["ja"])
+        assert seen[0].parent != seen[1].parent
+        assert all(p.parent.parent == tmp_path for p in seen)
+        assert list(tmp_path.iterdir()) == []
+
+    def test_folder_is_removed_when_transcription_fails(self, monkeypatch, tmp_path):
+        self._fetch(monkeypatch, [])
+        with pytest.raises(TranscriptNotAvailable, match="whisper_produced_no_segments"):
+            fetch_whisper("x", ["ja"])
+        assert list(tmp_path.iterdir()) == []
+
+    def test_local_media_file_is_kept(self, monkeypatch, tmp_path):
+        media = tmp_path / "x.mp4"
+        media.write_text("new audio", encoding="utf-8")
+        media.parent.chmod(0o700)
+        seen = self._fetch(monkeypatch, [{"start": 0, "end": 1, "text": "ok"}])
+        fetch_whisper("x", ["ja"], media_path=media)
+        assert seen == [media]
+        assert list(tmp_path.iterdir()) == [media]
