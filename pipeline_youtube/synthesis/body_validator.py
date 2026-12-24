@@ -13,6 +13,9 @@ made of:
   its target is allow-listed and plain, and every other image becomes a link.
 - Links open web pages, mail and vault paths; a destination with any other
   scheme is text.
+- The tags that load or run something by themselves (``script``, ``iframe``,
+  ``object``, ``embed``, ``style``) are text everywhere, code included, so no
+  reading of a code block can bring one back.
 - Templater tokens and Dataview code are text everywhere, code included,
   because their plugins also read code. Dataview takes a fence by its language
   and any other code by its first characters (``=`` or ``$=``). ``%%`` comment
@@ -26,7 +29,8 @@ handled as prose. The visible cost of a missed code block is a literal
 as in Markdown: an ideographic space is text.
 
 Apart from the ``!`` of an image, text is rewritten in place and never deleted,
-so characters that were apart stay apart.
+so characters that were apart stay apart. Callers trim a body before they pass
+it in and write the result as it is: an indent decides what is code.
 """
 
 from __future__ import annotations
@@ -60,9 +64,16 @@ _QUERY_HEAD_RE = re.compile(rf"({_CODE_HEAD})(?:(\$)=|=(?![=>]|[ \t]*`))")
 _FENCED_QUERY_HEAD_RE = re.compile(r"([\s\ufeff>]*)(?:(\$)=|=(?![=>]))")
 _LEADING_SPACE_RE = re.compile(r"[\s\ufeff>]*")
 
+_ACTIVE_TAG_RE = re.compile(
+    r"<(?=/?(?:script|iframe|object|embed|style)(?![^\s/>]))", re.IGNORECASE
+)
 _MARKUP_OPEN_RE = re.compile(r"<(?=[A-Za-z/!?])")
 _MARKUP_OPEN_KEEP_BR_RE = re.compile(r"<(?!br ?/?>)(?=[A-Za-z/!?])", re.IGNORECASE)
-_LINE_STARTS_WITH_BR_RE = re.compile(r"(?:[ \t>*+-]|\d{1,9}[.)][ \t])*<br", re.IGNORECASE)
+# Behind any mark that may open a list item, quote, footnote or definition.
+# The `!` of an image is no text either: it goes.
+_LINE_STARTS_WITH_BR_RE = re.compile(
+    r"(?:[ \t>*+:~!-]|\d{1,9}[.)][ \t]|\[[^\]\n]*\])*<br", re.IGNORECASE
+)
 _EMPTY_IMAGE_RE = re.compile(r"!\[\](?=\()")
 _EMBED_OR_BANG_RE = re.compile(rf"{_EMBED_BODY}(?P<glued>(?=!?(?:\(|\[(?!\[))))?|!(?=\[)")
 _BANG_RUN_RE = re.compile(r"(?<!!)!+(?=\[)")
@@ -75,10 +86,15 @@ _DESTINATION_RE = re.compile(rf"\](\(|:)(?=[ \t]*([^\s)]{{0,{_DESTINATION_HEAD}}
 _SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*")
 _LINK_SCHEMES = frozenset({"http", "https", "mailto"})
 
-_FENCE_OPEN_RE = re.compile(r"([ >]*)(`{3,}|~{3,})(.*)")
+# Quote marks stand at most one space apart, so no gap can be an indent.
+_FENCE_OPEN_RE = re.compile(r"( {0,3}(?:> ?)+ {0,3}| *)(`{3,}|~{3,})(.*)")
+_FENCE_CLOSE_RE = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*")
 _FENCE_RUN_RE = re.compile(r"`{3,}|~{3,}")
-_QUOTE_PREFIX_RE = re.compile(r" {0,3}>[> ]*")
 _BACKTICKS_RE = re.compile(r"`+")
+# The end of a link that is complete and holds nothing to pair up.
+_PLAIN_LINK_TAIL_RE = re.compile(r"\]\([^\s()<>\"'`\\]*\)")
+# Escaped backtick, math, link, reference definition, reference, footnote.
+_TAKES_A_BACKTICK = ("\\`", "$", "](", "]:", "][", "[^")
 
 
 class BodyValidationError(ValueError):
@@ -114,39 +130,33 @@ def _fence_end(lines: list[str], start: int) -> int | None:
         return None
 
     quoted = ">" in prefix
-    if quoted and (
-        _QUOTE_PREFIX_RE.fullmatch(prefix) is None or len(prefix) - prefix.rindex(">") > 5
-    ):
-        return None
-    # From four columns on, a fence right below a text line can also be the
-    # continuation of that paragraph. It is code either way only as a backtick
-    # run that opens and closes inside the one paragraph.
+    # An indent counts from what stands before it: from four columns on, a fence
+    # right below a text line continues that paragraph.
     follows_text = start > 0 and not _is_blank(lines[start - 1])
-    may_continue_paragraph = not quoted and len(prefix) > 3 and follows_text
-    if may_continue_paragraph and mark == "~":
+    if prefix and not quoted and (start == 0 or (len(prefix) > 3 and follows_text)):
         return None
 
     for i in range(start + 1, len(lines)):
         line = lines[i]
         if not prefix:
-            closing = line.strip(" \t")
-            indent = len(line) - len(line.lstrip(" "))
-            if indent <= 3 and len(closing) >= len(run) and set(closing) == {mark}:
+            closing = _FENCE_CLOSE_RE.fullmatch(line)
+            if closing and closing[1][0] == mark and len(closing[1]) >= len(run):
                 return i
+            bare = line.strip()
+            if len(bare) >= len(run) and set(bare) == {mark}:
+                return None  # a closing line to the eye, not to Markdown
             continue
         if not line.startswith(prefix):
             # A line outside the prefix ends the list item or quote that holds
             # the fence. Blank lines do not end a list item.
-            if _is_blank(line) and not quoted and not may_continue_paragraph:
+            if _is_blank(line) and not quoted:
                 continue
             if quoted and line == prefix.rstrip():
                 continue
             return None
         rest = line[len(prefix) :]
-        if rest.strip() == "" and may_continue_paragraph:
-            return None
         if mark * 3 in rest:
-            return i if rest.rstrip(" \t") == run else None
+            return i if rest.rstrip(_BLANK) == run else None
     return None
 
 
@@ -154,13 +164,8 @@ def _code_spans(line: str) -> list[tuple[int, int]] | None:
     """Inline code ranges of one line, or None when they are not certain.
 
     Certain means: every backtick run pairs up inside the line, and nothing on
-    the line (table cell, math, wikilink, bare URL, escaped backtick) can claim
-    a backtick first.
+    the line (table cell, wikilink, bare URL) can claim a backtick first.
     """
-    if "`" not in line:
-        return []
-    if "\\`" in line:
-        return None
     runs = [m.span() for m in _BACKTICKS_RE.finditer(line)]
     spans: list[tuple[int, int]] = []
     i = 0
@@ -177,14 +182,35 @@ def _code_spans(line: str) -> list[tuple[int, int]] | None:
     pos = 0
     for start, end in spans:
         before = _BANG_RUN_RE.sub("", line[pos:start])  # as it will be written
-        if "|" in line[start:end] or "$" in before or before.rfind("[[") > before.rfind("]]"):
+        if "|" in line[start:end] or before.rfind("[[") > before.rfind("]]"):
             return None
         if before and before[-1] not in _BLANK:
             word = before.replace("\t", " ").rsplit(" ", 1)[-1]
             if "://" in word or "www." in word:
                 return None
         pos = end
-    return None if "$" in line[pos:] else spans
+    return spans
+
+
+def _block_code_spans(block: list[str]) -> list[list[tuple[int, int]]] | None:
+    """Inline code ranges of each line of a block, or None when not certain.
+
+    Links, their titles, footnotes and math can run over several lines and take
+    a backtick before inline code does, so the lines are certain only together.
+    """
+    text = "\n".join(block)
+    if "`" not in text:
+        return [[] for _ in block]
+    text = _PLAIN_LINK_TAIL_RE.sub("", _BANG_RUN_RE.sub("", text))  # as it will be written
+    if any(mark in text for mark in _TAKES_A_BACKTICK):
+        return None
+    found: list[list[tuple[int, int]]] = []
+    for line in block:
+        spans = _code_spans(line)
+        if spans is None:
+            return None
+        found.append(spans)
+    return found
 
 
 # --- rewriting -------------------------------------------------------------
@@ -262,20 +288,15 @@ def _escape_text(text: str, markup_open: re.Pattern[str]) -> str:
 
 
 def _escape_block(block: list[str]) -> list[str]:
-    """Rewrite consecutive prose lines, keeping inline code when it is certain.
-
-    A backtick left open on one line would pair with the next line's, so the
-    lines of a block are certain only together.
-    """
-    found = [_code_spans(line) for line in block]
-    certain = all(spans is not None for spans in found)
+    """Rewrite consecutive prose lines, keeping inline code when it is certain."""
+    found = _block_code_spans(block)
     out: list[str] = []
-    for line, spans in zip(block, found, strict=True):
+    for n, line in enumerate(block):
         starts_with_br = _LINE_STARTS_WITH_BR_RE.match(line) is not None
         markup_open = _MARKUP_OPEN_RE if starts_with_br else _MARKUP_OPEN_KEEP_BR_RE
         parts: list[str] = []
         pos = 0
-        for start, end in (spans or []) if certain else []:
+        for start, end in found[n] if found else []:
             parts += [_escape_text(line[pos:start], markup_open), line[start:end]]
             pos = end
         out.append("".join([*parts, _escape_text(line[pos:], markup_open)]))
@@ -306,6 +327,7 @@ def _rewrite(body: str, allowed: frozenset[str]) -> str:
     body = _OPENER_RUN_RE.sub("!", body)
     body = _EMBED_OR_OPENER_RE.sub(lambda match: _drop_embed(match, allowed), body)
     body = body.replace(_TEMPLATER_OPEN, "&lt;%")
+    body = _ACTIVE_TAG_RE.sub("&lt;", body)
     body = _FENCE_LANGUAGE_RE.sub(_name_fence_language, body)
 
     lines = body.split("\n")

@@ -52,6 +52,6 @@ def write_moc(
         tags=["memo", "youtube", "synthesis", "moc"],
         extra={"playlist": playlist_title},
     )
-    validated_body = validate_chapter_body(body, allowed_assets)
+    validated_body = validate_chapter_body(body.strip(), allowed_assets)
     target_path.parent.mkdir(parents=True, exist_ok=True)
-    target_path.write_text(fm + "\n" + validated_body.strip() + "\n", encoding="utf-8")
+    target_path.write_text(fm + "\n" + validated_body + "\n", encoding="utf-8")

@@ -125,7 +125,18 @@ class TestMarkupReadsAsText:
     def test_a_line_break_behind_text_is_unchanged(self, body: str):
         assert validate_chapter_body(body, frozenset()) == body
 
-    @pytest.mark.parametrize("body", ["<br>", "- <br>", "1. <br>", "> <br>x", "x\n  <br>"])
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "<br>",
+            "- <br>",
+            "1. <br>",
+            "> <br>x",
+            "x\n  <br>",
+            "[^1]: > <br>",
+            ": <br>",
+        ],
+    )
     def test_a_line_break_that_starts_a_line_is_text(self, body: str):
         assert validate_chapter_body(body, frozenset()) == _escaped(body)
 
@@ -309,7 +320,9 @@ class TestCodeKeepsItsCharacters:
             f"x\n```\n{_MARKUP}\n\n{_MARKUP}\n```\ny",
             f"1. x\n   ```\n   {_MARKUP}\n\n   {_MARKUP}\n   ```",
             f"- x\n\n    ```\n    {_MARKUP}\n\n    {_MARKUP}\n    ```",
-            f"10. x\n    ```\n    {_MARKUP}\n    ```",
+            f"10. x\n\n    ```\n    {_MARKUP}\n    ```",
+            f"> > ```\n> > {_MARKUP}\n> > ```",
+            f"```\n~~~\n{_MARKUP}\n```",
             f"> x\n> ```\n> {_MARKUP}\n>\n> {_MARKUP}\n> ```",
             f"```\n{_MARKUP}\n```\nx\n```\n{_MARKUP}\n```",
         ],
@@ -318,52 +331,113 @@ class TestCodeKeepsItsCharacters:
         assert validate_chapter_body(body, frozenset()) == body
 
     @pytest.mark.parametrize(
-        "body", ["x `<x>` y", "`<x>` と `<y>`", "``a ` <x>``", "- `<x>`\n- `<y>`", "[[x]] `<x>`"]
+        "body",
+        [
+            "x `<x>` y",
+            "`<x>` と `<y>`",
+            "``a ` <x>``",
+            "- `<x>`\n- `<y>`",
+            "[[x]] `<x>`",
+            "[x](https://x/y?z=1&w=2) `<x>`",
+        ],
     )
     def test_inline(self, body: str):
         assert validate_chapter_body(body, frozenset()) == body
 
+    @pytest.mark.parametrize("name", ["scripts", "object-x", "x-style", "objectId"])
+    def test_a_name_that_only_resembles_an_active_tag(self, name: str):
+        body = f"`<{name}>`\n\n```\n<{name}>\n```"
+        assert validate_chapter_body(body, frozenset()) == body
+
+
+# In each body `<x>` lies outside every code block of a Markdown reader.
+_OUTSIDE_CODE = [
+    "```\ny\n```\n<x>",
+    "```\n<x>",
+    "``` a`b\n<x>\n```",
+    "- a\n  ```\n<x>\n  ```",
+    "- ```\n  ```\n  <x>\n  ```",
+    "> ```\n<x>\n> ```",
+    "a\n    ~~~\n    <x>\n    ~~~",
+    "a\n    ```\n    <x>\n\n    ```",
+    "a\n    ```\n    <x>\n    \n    ```",
+    "a\n    ```\n    b ``` <x>\n    ```",
+    "$$\n```\n$$\n<x>\n```",
+    "a ` b\n<x> ` c",
+    "`\n` <x> `",
+    "\\` <x> `",
+    "| ` | <x> ` |",
+    "$ ` $ <x> `",
+    "[[`]] <x> `",
+    "https://x/`<x>`",
+    "`` ` <x>",
+    "a ` b\n\u3000\n` <x> `",
+    "a\n\u3000\n    ```\n    <x>\n\n    ```",
+    "> a\n>     ~~~\n>     <x>\n>     ~~~",
+    "```\n    ```\n```\n<x>\n```",
+    "`<x>` $ y",
+    "```x | y |\n|---|---|\n<x>\n```",
+    "> ~~~ | x |\n> | --- |\n> <x>\n> ~~~",
+    "```\n\t```\n```\n<x>\n```",
+    "```\n```\u3000\n```\n<x>\n```",
+    "    ```\n    a\n    ```\n```\n<x>\n```",
+    "a ` b\n    ```\n    ` <x>\n    ```",
+    "> a\n>     > ~~~\n>     > <x>\n>     > ~~~",
+    "[a](b`) <x> `",
+    "[a](b '`') <x> `",
+    "[a](b '\n`') <x> `",
+    "[a]: b '\n`' <x> `",
+    "[a][`] <x> `",
+    "[a]![`] <x> `",
+    "[^`] <x> `",
+    "a $ b\n` $ <x> `",
+    "$$\n\n` $$ <x> `",
+    "[^1]: > <br>\n    > `<x>`",
+    "[](`a`) <x> `",
+    "[](a\n'\n`') <x> `",
+    ">a\n    ```\n    ><x>\n    ```",
+    "`\n    ```\n    ```\n`<x>`",
+    "[`<x>`\n    ```\n    ```\n    ```",
+]
+_IN_CODE = [
+    "`<x>`",
+    "```\n<x>\n```",
+    "~~~x\n<x>\n~~~",
+    "- a\n\n    ```\n    <x>\n    ```",
+    "> ```\n> <x>\n> ```",
+    "a\n\n    <x>",
+]
+
 
 class TestTextOutsideCodeIsText:
-    """In each body `<x>` lies outside every code block of a Markdown reader."""
-
-    @pytest.mark.parametrize(
-        "body",
-        [
-            "```\ny\n```\n<x>",
-            "```\n<x>",
-            "``` a`b\n<x>\n```",
-            "- a\n  ```\n<x>\n  ```",
-            "- ```\n  ```\n  <x>\n  ```",
-            "> ```\n<x>\n> ```",
-            "a\n    ~~~\n    <x>\n    ~~~",
-            "a\n    ```\n    <x>\n\n    ```",
-            "a\n    ```\n    <x>\n    \n    ```",
-            "a\n    ```\n    b ``` <x>\n    ```",
-            "$$\n```\n$$\n<x>\n```",
-            "a ` b\n<x> ` c",
-            "`\n` <x> `",
-            "\\` <x> `",
-            "| ` | <x> ` |",
-            "$ ` $ <x> `",
-            "[[`]] <x> `",
-            "https://x/`<x>`",
-            "`` ` <x>",
-            "a ` b\n\u3000\n` <x> `",
-            "a\n\u3000\n    ```\n    <x>\n\n    ```",
-            "> a\n>     ~~~\n>     <x>\n>     ~~~",
-            "```\n    ```\n```\n<x>\n```",
-            "`<x>` $ y",
-            "```x | y |\n|---|---|\n<x>\n```",
-            "> ~~~ | x |\n> | --- |\n> <x>\n> ~~~",
-        ],
-    )
+    @pytest.mark.parametrize("body", _OUTSIDE_CODE)
     def test_markup_there_is_escaped(self, body: str):
         assert "<x>" not in validate_chapter_body(body, frozenset())
+
+    def test_a_line_that_only_looks_like_the_end_of_a_fence(self):
+        body = "```\n    ```\n<x>\n```"
+        assert validate_chapter_body(body, frozenset()) == _escaped(body)
 
     def test_a_carriage_return_ends_a_line(self):
         assert validate_chapter_body("a\r```\r<x>\r```\r<x>", frozenset()) == (
             "a\n```\n<x>\n```\n&lt;x>"
+        )
+
+
+class TestActiveTagsAreTextEverywhere:
+    """Whatever a reader takes for code, a tag that loads or runs is text."""
+
+    @pytest.mark.parametrize("body", _OUTSIDE_CODE + _IN_CODE)
+    @pytest.mark.parametrize("name", ["script", "iframe", "object", "embed", "style", "Script"])
+    @pytest.mark.parametrize("rest", ["", " y", "/", "\ty"])
+    def test_in_every_layout(self, body: str, name: str, rest: str):
+        out = validate_chapter_body(body.replace("<x>", f"<{name}{rest}>"), frozenset())
+        assert f"<{name}" not in out
+        assert f"&lt;{name}{rest}>" in out
+
+    def test_the_closing_tag_reads_alike(self):
+        assert validate_chapter_body("`<style>x</style>`", frozenset()) == (
+            "`&lt;style>x&lt;/style>`"
         )
 
 
@@ -372,6 +446,9 @@ class TestRewriteIsStable:
         body = f"<x> {_MARKUP} ![[y]] <% z %>\n```dataviewjs\n<x>\n```\n- `<x>` | ` <y>"
         once = validate_chapter_body(body, frozenset())
         assert validate_chapter_body(once, frozenset()) == once
+
+    def test_a_line_break_behind_an_image_mark(self):
+        assert validate_chapter_body("![x]<br>", frozenset()) == "[x]&lt;br>"
 
     def test_an_unstable_body_is_refused_without_quoting_it(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(body_validator, "_rewrite", lambda body, allowed: body + "x")

@@ -85,7 +85,7 @@ def write_step_note(
     if missing_callouts:
         body = body.rstrip() + "\n\n" + "\n\n".join(missing_callouts)
 
-    validated = validate_chapter_body(body, frozenset())
+    validated = validate_chapter_body(body.strip(), frozenset())
 
     range_line = (
         f"[{fmt_hms(step.start_sec)} 〜 {fmt_hms(step.end_sec)}]"
@@ -96,7 +96,7 @@ def write_step_note(
     if capture_embed:
         allowed = frozenset({capture_embed})
         parts.append(f"![[{capture_embed}]]")
-    parts.append(validated.strip())
+    parts.append(validated)
     assembled = validate_chapter_body("\n\n".join(parts), allowed)
 
     fm = build_frontmatter(
@@ -146,7 +146,7 @@ def write_handson_moc(
     if has_insights and f"[[{QA_TIPS_NOTE_BASENAME}]]" not in body:
         body = body.rstrip() + f"\n\n- 巻末まとめ: [[{QA_TIPS_NOTE_BASENAME}]]"
 
-    validated = validate_chapter_body(body, frozenset())
+    validated = validate_chapter_body(body.strip(), frozenset())
     fm = build_frontmatter(
         dt=run_time,
         title=title,
@@ -155,7 +155,7 @@ def write_handson_moc(
         extra={"video_id": video.video_id, "category": "handson-moc"},
     )
     target_path.parent.mkdir(parents=True, exist_ok=True)
-    target_path.write_text(fm + "\n" + validated.strip() + "\n", encoding="utf-8")
+    target_path.write_text(fm + "\n" + validated + "\n", encoding="utf-8")
 
 
 def write_qa_tips_summary(
@@ -193,7 +193,7 @@ def write_qa_tips_summary(
     if appendix:
         body = body.rstrip() + "\n\n## 補遺 (自動追記)\n\n" + "\n".join(appendix)
 
-    validated = validate_chapter_body(body, frozenset())
+    validated = validate_chapter_body(body.strip(), frozenset())
     fm = build_frontmatter(
         dt=run_time,
         title="Q&A・Tips まとめ",
@@ -202,7 +202,7 @@ def write_qa_tips_summary(
         extra={"video_id": video.video_id, "category": "handson-summary"},
     )
     target_path.parent.mkdir(parents=True, exist_ok=True)
-    target_path.write_text(fm + "\n" + validated.strip() + "\n", encoding="utf-8")
+    target_path.write_text(fm + "\n" + validated + "\n", encoding="utf-8")
 
 
 def write_handson_meta(meta: dict[str, Any], meta_dir: Path) -> Path:

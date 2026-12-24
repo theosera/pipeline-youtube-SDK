@@ -102,9 +102,9 @@ def write_chapter(
         },
     )
 
-    validated_body = validate_chapter_body(body, allowed_assets)
+    validated_body = validate_chapter_body(body.strip(), allowed_assets)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(fm + "\n" + validated_body.strip() + "\n", encoding="utf-8")
+    target.write_text(fm + "\n" + validated_body + "\n", encoding="utf-8")
     return target
 
 
