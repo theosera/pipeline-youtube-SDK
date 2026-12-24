@@ -31,6 +31,7 @@ column is blank); the second is the user's override.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,7 +51,14 @@ _HEADER_LINES: tuple[str, ...] = (
     "# 訂正した行は glossary.json にも取り込まれます。Stage 05 へ進む前に保存してください。",
 )
 
-_SECTION_RE = re.compile(r"^##\s*\[(?P<vid>[^\]]+)\]\s*(?P<title>.*)$")
+# Longest spelling accepted as one proper noun.
+MAX_TERM_CHARS = 80
+
+# Unicode categories a one-line spelling never contains: control (TAB and line
+# breaks included), invisible format, surrogate, and line/paragraph separators.
+_NON_TERM_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+_SECTION_RE = re.compile(r"^##\s*\[\s*(?P<vid>[^\]\s][^\]]*)\]\s*(?P<title>.*)$")
 
 
 @dataclass(frozen=True)
@@ -99,14 +107,28 @@ class ProperNounSheet:
         return None
 
 
+def is_plain_term(term: str) -> bool:
+    """True when ``term`` is one short line of visible text.
+
+    A leading ``#`` is refused because the sheet reads such a line as a comment
+    or a section head, not as a row.
+    """
+    return (
+        0 < len(term) <= MAX_TERM_CHARS
+        and term == term.strip()
+        and not term.startswith("#")
+        and not any(unicodedata.category(ch) in _NON_TERM_CATEGORIES for ch in term)
+    )
+
+
 def _dedup_terms(terms: list[str]) -> list[str]:
-    """Strip, drop empties, and fold-dedup ``terms``, preserving first order."""
+    """Strip, keep plain terms, and fold-dedup ``terms``, preserving first order."""
     seen: set[str] = set()
     out: list[str] = []
     for raw in terms:
         term = raw.strip()
         key = fold_term(term)
-        if not key or key in seen:
+        if not key or key in seen or not is_plain_term(term):
             continue
         seen.add(key)
         out.append(term)
@@ -154,14 +176,35 @@ def parse_sheet(text: str) -> ProperNounSheet:
     return ProperNounSheet(sections=tuple(sections))
 
 
+def _head_line(section: VideoSection) -> str | None:
+    """The section's head line, or None when it would not read back the same."""
+    title = " ".join(section.title.split())
+    line = f"## [{section.video_id}] {title}".rstrip()
+    expected = (VideoSection(video_id=section.video_id, title=title),)
+    return line if parse_sheet(line).sections == expected else None
+
+
+def _row_line(row: ProperNounRow) -> str | None:
+    """The row's line, or None when it would not read back as the same row."""
+    line = f"{row.system_term}\t{row.user_correction}"
+    expected = (VideoSection(video_id="v", rows=(row,)),)
+    return line if parse_sheet(f"## [v]\n{line}").sections == expected else None
+
+
 def render_sheet(sheet: ProperNounSheet) -> str:
-    """Render a sheet back to TSV text (header + one block per section)."""
+    """Render a sheet back to TSV text (header + one block per section).
+
+    Titles are written on one line. A row or section is written only when
+    ``parse_sheet`` reads it back unchanged, so the right column holds what the
+    user typed and nothing else. Everything ``parse_sheet`` returns qualifies.
+    """
     lines: list[str] = list(_HEADER_LINES)
     for section in sheet.sections:
-        lines.append("")
-        lines.append(f"## [{section.video_id}] {section.title}".rstrip())
-        for row in section.rows:
-            lines.append(f"{row.system_term}\t{row.user_correction}")
+        head = _head_line(section)
+        if head is None:
+            continue
+        lines.extend(("", head))
+        lines.extend(line for row in section.rows if (line := _row_line(row)) is not None)
     return "\n".join(lines) + "\n"
 
 
@@ -184,8 +227,9 @@ def upsert_video_terms(
     """Merge newly confirmed ``terms`` into ``video_id``'s section.
 
     Existing rows keep their user override and order; terms already present
-    (folded) are not duplicated; brand-new terms are appended with an empty
-    override. The section is created if absent and its title refreshed.
+    (folded) are not duplicated; brand-new plain terms (``is_plain_term``) are
+    appended with an empty override. The section is created if absent and its
+    title refreshed.
     """
     existing = sheet.section_for(video_id)
     rows: list[ProperNounRow] = list(existing.rows) if existing else []
@@ -287,12 +331,14 @@ def correction_glossary(sheet: ProperNounSheet) -> Glossary:
 
 
 __all__ = [
+    "MAX_TERM_CHARS",
     "SHEET_FILENAME",
     "ProperNounRow",
     "ProperNounSheet",
     "VideoSection",
     "correction_entries",
     "correction_glossary",
+    "is_plain_term",
     "known_pairs",
     "load_sheet",
     "parse_sheet",

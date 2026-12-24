@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from pipeline_youtube.glossary.normalizer import Normalizer
 from pipeline_youtube.glossary.proper_nouns import (
     ProperNounRow,
@@ -11,6 +13,7 @@ from pipeline_youtube.glossary.proper_nouns import (
     VideoSection,
     correction_entries,
     correction_glossary,
+    is_plain_term,
     known_pairs,
     load_sheet,
     parse_sheet,
@@ -112,6 +115,62 @@ class TestUpsert:
         base = ProperNounSheet(sections=(VideoSection("a", "A", (ProperNounRow("X", ""),)),))
         merged = upsert_video_terms(base, video_id="b", title="B", terms=["Y"])
         assert [s.video_id for s in merged.sections] == ["a", "b"]
+
+
+class TestPlainTerms:
+    @pytest.mark.parametrize("term", ["Anthropic", "Vibe Coding", "C#", "モーニング娘。", "x" * 80])
+    def test_ordinary_names_are_plain(self, term: str) -> None:
+        assert is_plain_term(term)
+
+    @pytest.mark.parametrize(
+        "term",
+        [
+            "",
+            " x",
+            "x" * 81,
+            "#x",
+            "## [y]",
+            "x\ty",
+            "x\ny",
+            "x\ry",
+            "x\x85y",
+            "x\u2028y",
+            "x\u200by",
+        ]
+        + ["x\ud800"],
+    )
+    def test_plain_terms_are_one_short_visible_line(self, term: str) -> None:
+        assert not is_plain_term(term)
+
+    @pytest.mark.parametrize("term", ["x\ty", "x\ny\tz", "x\u2028y\tz", "## [w]", "#x"])
+    def test_upsert_adds_only_plain_terms(self, term: str) -> None:
+        sheet = upsert_video_terms(ProperNounSheet(), video_id="v", title="", terms=[term, "ok"])
+        assert sheet.section_for("v").rows == (ProperNounRow("ok"),)
+
+    @pytest.mark.parametrize("term", ["x\ty", "x\ny\tz", "x\u2028y\tz", "## [w]", "#x", " x", ""])
+    def test_rendered_rows_read_back_unchanged(self, term: str) -> None:
+        rows = (ProperNounRow(term), ProperNounRow("a", "b"))
+        sheet = ProperNounSheet((VideoSection("v", "T", rows),))
+        assert parse_sheet(render_sheet(sheet)).sections == (VideoSection("v", "T", rows[1:]),)
+
+    @pytest.mark.parametrize("title", ["x\ny\tz", "x\u2028y\tz", "x\r\n## [w] y"])
+    def test_title_stays_on_the_head_line(self, title: str) -> None:
+        sheet = upsert_video_terms(ProperNounSheet(), video_id="v", title=title, terms=["a"])
+        section = VideoSection("v", " ".join(title.split()), (ProperNounRow("a"),))
+        assert parse_sheet(render_sheet(sheet)).sections == (section,)
+
+    @pytest.mark.parametrize("video_id", ["", "x]y", "x\ny"])
+    def test_section_needs_an_id_that_reads_back(self, video_id: str) -> None:
+        kept = VideoSection("v", "", (ProperNounRow("a"),))
+        other = VideoSection(video_id, "", (ProperNounRow("b"),))
+        assert parse_sheet(render_sheet(ProperNounSheet((kept, other)))).sections == (kept,)
+
+    def test_hand_edited_rows_survive_a_rewrite(self) -> None:
+        long = "x" * 200
+        text = f"## [v] T\nfoo\tbar\tnote\n{long}\t{long}\nx\u200by\tz\n"
+        sheet = parse_sheet(text)
+        assert len(sheet.sections[0].rows) == 3
+        assert parse_sheet(render_sheet(sheet)) == sheet
 
 
 class TestDerived:
