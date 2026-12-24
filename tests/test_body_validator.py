@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from pipeline_youtube.synthesis import body_validator
 from pipeline_youtube.synthesis.body_validator import (
     BodyValidationError,
     extract_allowed_embeds,
@@ -46,19 +47,18 @@ class TestValidateChapterBody:
         assert "dropped embed" in out
         assert "evil.webp" in out
 
-    def test_script_tag_stripped(self):
+    def test_script_tag_is_text(self):
         out = validate_chapter_body("<script>alert(1)</script>hello", frozenset())
         assert "<script>" not in out
         assert "hello" in out
 
-    def test_iframe_stripped(self):
+    def test_iframe_is_text(self):
         out = validate_chapter_body("<iframe src='x'></iframe>", frozenset())
         assert "<iframe" not in out
 
-    def test_templater_stripped(self):
+    def test_templater_is_text(self):
         out = validate_chapter_body("before <% tp.date.now() %> after", frozenset())
         assert "<%" not in out
-        assert "%>" not in out
         assert "before" in out
         assert "after" in out
 
@@ -95,158 +95,268 @@ class TestValidateChapterBody:
         assert "dropped embed" in out
 
 
-class TestNestedReconstruction:
-    """A single strip pass let a removed tag splice its neighbours into a new one."""
+def _escaped(text: str) -> str:
+    return text.replace("<", "&lt;")
 
-    def test_nested_templater_token_is_not_reconstructed(self):
-        # One pass turned this into the live token
-        # `<%* await require('child_process').exec('...') %>`.
-        body = "<%<% %>* await require('child_process').exec('...') %>"
-        out = validate_chapter_body(body, frozenset())
-        assert "<%" not in out  # no opener left, so Templater cannot evaluate it
 
-    def test_nested_iframe_is_not_reconstructed(self):
-        # One pass turned this into `<iframe src="https://attacker.example/" ...>`.
-        body = '<ifr<iframe>ame src="https://attacker.example/" width=800>'
-        assert validate_chapter_body(body, frozenset()) == ""
-
-    def test_templater_token_containing_percent_is_stripped(self):
-        # `<%[^%]*%>` could not cross the `%` in `100 % 7`, so this matched
-        # nothing and survived however many passes the loop ran.
-        body = "<%* const p = 100 % 7; app.vault.adapter.write(...) %>"
-        assert validate_chapter_body(body, frozenset()) == ""
-
+class TestMarkupReadsAsText:
     @pytest.mark.parametrize(
-        "token",
+        "body",
         [
-            "<% tp.date.now() %>",
-            "<%* const p = 100 % 7; %>",
-            "<%_ trimmed _%>",
-            "<%+ 'x' %>",
-            "<%~ y %>",
+            "<x>y</x>",
+            "<x y='z'>",
+            "<x\ny>",
+            "<x",
+            "<!-- x",
+            "<?x",
+            "<https://x/y>",
+            "x<x<x>y>",
+            "| <x> | y |",
         ],
     )
-    def test_templater_variants_are_stripped(self, token: str):
-        assert validate_chapter_body(f"before {token} after", frozenset()) == "before  after"
+    def test_markup_keeps_its_characters(self, body: str):
+        assert validate_chapter_body(body, frozenset()) == _escaped(body)
 
-    def test_two_tokens_are_stripped_independently(self):
-        # A greedy match would swallow ` mid ` between them.
-        assert validate_chapter_body("<% a %> mid <% b %>", frozenset()) == " mid "
-
-    def test_unterminated_opener_is_left_alone(self):
-        body = "<%% not a token"
+    @pytest.mark.parametrize("body", ["a < b", "a <= b", "<3", "a <- b", "x > y", "a&lt;b"])
+    def test_a_plain_comparison_is_unchanged(self, body: str):
         assert validate_chapter_body(body, frozenset()) == body
 
-    def test_templater_token_splicing_an_html_tag_is_not_reconstructed(self):
-        # Cross-type splice: removing `<% %>` first yields `<script>`, which the
-        # next pass strips. Pins the pass ordering.
-        assert validate_chapter_body("<sc<% %>ript>", frozenset()) == ""
-
-
-class TestEmbedReconstruction:
-    """Stripping markup can assemble an embed the allow-list never saw.
-
-    The filter therefore runs on every pass. Running it only once up front let
-    these through with no allow-list check at all — a fail-open the fixed-point
-    loop itself created, since one pass leaves the embed target mangled.
-    """
-
-    def test_newline_hidden_embed_is_dropped_after_reconstruction(self):
-        # The newline keeps `_EMBED_RE` from matching, then the tag strip
-        # assembles a live `![[evil.webp]]`.
-        out = validate_chapter_body("![[evil<scr<script\n>ipt>.webp]]", frozenset())
-        assert "![[" not in out
-        assert "dropped embed" in out
-
-    def test_embed_terminator_reconstruction_is_dropped(self):
-        # The tag straddles the `]]` terminator; removing it yields
-        # `![[../../secret]]`.
-        out = validate_chapter_body("![[../../secret]<scr<script>ipt>]", frozenset())
-        assert "![[" not in out
-        assert "dropped embed" in out
-
-    def test_reconstruction_is_not_resurrected_onto_the_allow_list(self):
-        # Even with `ok.webp` allow-listed, the target is checked as it stands
-        # when the filter runs — here `ok<script>.webp`, which is not on the
-        # list. Stripping first and matching after would let mangled text be
-        # laundered into an allowed name, which is the fail-open direction.
-        out = validate_chapter_body("![[ok<scr<script\n>ipt>.webp]]", {"ok.webp"})
-        assert "![[" not in out
-        assert "dropped embed" in out
-
-    def test_plain_allow_listed_embed_still_survives(self):
-        # The re-filter is an allow-list check every pass, not a blanket drop.
-        assert "![[ok.webp]]" in validate_chapter_body("![[ok.webp]]", {"ok.webp"})
-
-
-class TestSanitizePassCap:
-    """The fixed-point loop is capped, and the cap fails closed."""
-
-    def test_three_level_nesting_still_settles(self):
-        # 5 passes — the documented ceiling for legitimate settling.
-        assert validate_chapter_body("<scr<scr<scr<script>ipt>ipt>ipt>", frozenset()) == ""
-
-    def test_four_level_nesting_is_rejected(self):
-        # Needs 6 passes, so the cap refuses it.
-        with pytest.raises(BodyValidationError):
-            validate_chapter_body("<scr<scr<scr<scr<script>ipt>ipt>ipt>ipt>", frozenset())
-
-    def test_rejection_does_not_return_a_partially_stripped_body(self):
-        # Truncating instead of raising would hand callers text that looks
-        # sanitized while `<script>` is still reconstructible — worse than the
-        # bug the cap exists to catch.
-        body = "<scr<scr<scr<scr<script>ipt>ipt>ipt>ipt>"
-        with pytest.raises(BodyValidationError) as excinfo:
-            validate_chapter_body(body, frozenset())
-        assert "<script" not in str(excinfo.value)
-
-    def test_rejection_message_carries_no_body_text(self):
-        # The body is attacker-influenced and this message reaches logs.
-        marker = "MARKER-MUST-NOT-BE-LOGGED"
-        body = f"<scr<scr<scr<scr<script>ipt>ipt>ipt>ipt>{marker}"
-        with pytest.raises(BodyValidationError) as excinfo:
-            validate_chapter_body(body, frozenset())
-        assert marker not in str(excinfo.value)
-
-    def test_deep_nesting_at_100kb_is_refused_quickly(self):
-        # Uncapped, this input needs 12,802 passes / ~6.5 s. Drop
-        # _MAX_SANITIZE_PASSES and this test stops passing.
-        body = "<scr" * 12_800 + "<script>" + "ipt>" * 12_800
-        started = time.perf_counter()
-        with pytest.raises(BodyValidationError):
-            validate_chapter_body(body, frozenset())
-        assert time.perf_counter() - started < 1.0
-
-    def test_unclosed_templater_run_at_400kb_stays_linear(self):
-        # Guards the scanner against a regression to a regex. Every regex that
-        # crosses `%` to find `%>` re-scans the tail from each `<%`:
-        # `<%[\s\S]*?%>` measured ~17.9 s on 96 KB. Stage 01 will hand this
-        # validator transcript-sized bodies, so the shape has to stay linear.
-        body = "<% " * 133_000
-        started = time.perf_counter()
+    @pytest.mark.parametrize("body", ["x<br>y", "x<br/>y", "| x<br />y | z |", "x<BR>"])
+    def test_a_line_break_behind_text_is_unchanged(self, body: str):
         assert validate_chapter_body(body, frozenset()) == body
-        assert time.perf_counter() - started < 1.0
+
+    @pytest.mark.parametrize("body", ["<br>", "- <br>", "1. <br>", "> <br>x", "x\n  <br>"])
+    def test_a_line_break_that_starts_a_line_is_text(self, body: str):
+        assert validate_chapter_body(body, frozenset()) == _escaped(body)
+
+    def test_text_between_markup_stays_where_it_is(self):
+        out = validate_chapter_body("<x<% y %>z>", frozenset())
+        assert out == "&lt;x&lt;% y %>z>"
 
 
-class TestCurrentCodeFenceBehaviour:
-    """Pins today's behaviour rather than asserting it is desirable.
-
-    The strip is fence-blind, so a legitimate ```html block loses its tags.
-    Stage 01 writes real source into fences (`01_Scripts.md`), so the next
-    session needs this visible. Fence handling is deliberately not built here.
-    """
-
-    def test_html_inside_a_code_fence_is_stripped(self):
-        body = "```html\n<script>alert(1)</script>\n<iframe src='x'></iframe>\n```\n"
-        out = validate_chapter_body(body, frozenset())
-        assert "<script>" not in out
-        assert "<iframe" not in out
-        assert "```html" in out
-
-    def test_templater_token_inside_a_code_fence_is_stripped(self):
-        out = validate_chapter_body("```js\n<% tp.date.now() %>\n```", frozenset())
+class TestTemplaterTokensReadAsText:
+    @pytest.mark.parametrize(
+        "token", ["<% x %>", "<%* 1 % 2; %>", "<%_ x _%>", "<%- x", "<<% x %>"]
+    )
+    @pytest.mark.parametrize("around", ["x {} y", "```x\n{}\n```", "`{}`"])
+    def test_everywhere_including_code(self, token: str, around: str):
+        out = validate_chapter_body(around.format(token), frozenset())
         assert "<%" not in out
-        assert "```js" in out
+        assert out == around.format(token.replace("<%", "&lt;%"))
+
+
+class TestPluginSyntaxReadsAsText:
+    @pytest.mark.parametrize("name", ["dataview", "dataviewjs", " DataviewJS"])
+    @pytest.mark.parametrize("fence", ["```", "~~~~"])
+    def test_a_dataview_fence_is_a_text_fence(self, fence: str, name: str):
+        out = validate_chapter_body(f"{fence}{name}\nx\n{fence}", frozenset())
+        assert "dataview" not in out.lower()
+        assert "\nx\n" in out
+
+    def test_an_inline_script_is_inline_code(self):
+        assert validate_chapter_body("x `$= y` z", frozenset()) == "x `$ = y` z"
+
+    def test_comment_marks_are_text(self):
+        out = validate_chapter_body("%%x%%\n%%%", frozenset())
+        assert "%%" not in out
+        assert "x" in out
+
+
+class TestImagesAreLinks:
+    @pytest.mark.parametrize(
+        "body,expected",
+        [
+            ("![x](https://x/y)", "[x](https://x/y)"),
+            ("![](x.md)", "[image](x.md)"),
+            ("![x][y]", "[x][y]"),
+            ("!![x](y)", "[x](y)"),
+            ("[![x](y)](z)", "[[x](y)](z)"),
+        ],
+    )
+    def test_an_image_becomes_a_link(self, body: str, expected: str):
+        assert validate_chapter_body(body, {"ok.webp"}) == expected
+
+    def test_an_exclamation_mark_in_text_is_unchanged(self):
+        assert validate_chapter_body("x! (y) !z", frozenset()) == "x! (y) !z"
+
+    @pytest.mark.parametrize("before", ["", "!", "x "])
+    def test_an_allow_listed_embed_stays(self, before: str):
+        assert "![[ok.webp]]" in validate_chapter_body(f"{before}![[ok.webp]]", {"ok.webp"})
+
+    @pytest.mark.parametrize("target", ["x [y](z) 100%/a.webp", "x $y | z/a.webp"])
+    def test_a_plain_target_stays(self, target: str):
+        assert validate_chapter_body(f"![[{target}]]", {target}) == f"![[{target}]]"
+
+    @pytest.mark.parametrize(
+        "target",
+        ["<% x %>/a.webp", "%%/a.webp", "<x>/a.webp", "[x]()/a.webp", "`/a.webp", "[x](/a.webp"],
+    )
+    def test_a_target_that_is_not_plain_is_named_in_text(self, target: str):
+        out = validate_chapter_body(f"![[{target}]] y", {target})
+        assert out.startswith("(dropped embed: ") and out.endswith(" y")
+
+    @pytest.mark.parametrize("behind", ["(x)", "[x]", "![x](y)"])
+    def test_an_embed_does_not_join_the_bracket_behind_it(self, behind: str):
+        out = validate_chapter_body(f"![[ok.webp]]{behind}", {"ok.webp"})
+        assert out.startswith("![[ok.webp]] ")
+
+    @pytest.mark.parametrize(
+        "body",
+        ["![[x]]", "![[![[x]] y]]", "![[ok.webp![[x]]]]", "![![[x]]", "`![[x]]`", "![[x\n]]"],
+    )
+    def test_no_other_embed_is_left(self, body: str):
+        out = validate_chapter_body(body, {"ok.webp"})
+        assert "![[" not in out
+        assert extract_allowed_embeds([out]) == frozenset()
+
+
+class TestLinksOpenPagesMailAndPaths:
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "[x](https://x/y?z=1&w=2#v)",
+            "[x](HTTP://x/)",
+            "[x](mailto:x@y.z)",
+            "[x](../y/z.md)",
+            "[x](y.md#z:w)",
+            "[x](#y)",
+            "[x](日本語.md)",
+            "[x]: https://x/",
+            "[00:05](https://x/y)",
+            f"[x](https://x/{'y' * 300})",
+        ],
+    )
+    def test_kept(self, body: str):
+        assert validate_chapter_body(body, frozenset()) == body
+
+    @pytest.mark.parametrize(
+        "destination",
+        [
+            "x:y",
+            "X:y",
+            " x:y",
+            "x&colon;y",
+            "&#120;:y",
+            "x\\:y",
+            "< x:y>",
+            "x&Tab;:y",
+            "",
+            "x" * 300,
+        ],
+    )
+    def test_other_destinations_are_text(self, destination: str):
+        out = validate_chapter_body(f"[a]({destination}", frozenset())
+        assert out.startswith("[a]\\(")
+
+    def test_the_same_holds_for_reference_definitions(self):
+        assert validate_chapter_body("[a]: x:y", frozenset()) == "[a]\\: x:y"
+
+    def test_a_destination_inside_another_one_is_read_too(self):
+        out = validate_chapter_body("[a]: [b](x:y)", frozenset())
+        assert "](x:" not in out
+
+
+_MARKUP = "<x> ![y](z) [a](x:y) %%"
+
+
+class TestCodeKeepsItsCharacters:
+    @pytest.mark.parametrize(
+        "body",
+        [
+            f"```html\n{_MARKUP}\n```",
+            f"~~~\n{_MARKUP}\n~~~",
+            f"````\n```\n{_MARKUP}\n```\n````",
+            f"x\n```\n{_MARKUP}\n\n{_MARKUP}\n```\ny",
+            f"1. x\n   ```\n   {_MARKUP}\n\n   {_MARKUP}\n   ```",
+            f"- x\n\n    ```\n    {_MARKUP}\n\n    {_MARKUP}\n    ```",
+            f"10. x\n    ```\n    {_MARKUP}\n    ```",
+            f"> x\n> ```\n> {_MARKUP}\n>\n> {_MARKUP}\n> ```",
+            f"```\n{_MARKUP}\n```\nx\n```\n{_MARKUP}\n```",
+        ],
+    )
+    def test_fenced(self, body: str):
+        assert validate_chapter_body(body, frozenset()) == body
+
+    @pytest.mark.parametrize(
+        "body", ["x `<x>` y", "`<x>` と `<y>`", "``a ` <x>``", "- `<x>`\n- `<y>`", "[[x]] `<x>`"]
+    )
+    def test_inline(self, body: str):
+        assert validate_chapter_body(body, frozenset()) == body
+
+
+class TestTextOutsideCodeIsText:
+    """In each body `<x>` lies outside every code block of a Markdown reader."""
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "```\ny\n```\n<x>",
+            "```\n<x>",
+            "``` a`b\n<x>\n```",
+            "- a\n  ```\n<x>\n  ```",
+            "- ```\n  ```\n  <x>\n  ```",
+            "> ```\n<x>\n> ```",
+            "a\n    ~~~\n    <x>\n    ~~~",
+            "a\n    ```\n    <x>\n\n    ```",
+            "a\n    ```\n    b ``` <x>\n    ```",
+            "$$\n```\n$$\n<x>\n```",
+            "a ` b\n<x> ` c",
+            "`\n` <x> `",
+            "\\` <x> `",
+            "| ` | <x> ` |",
+            "$ ` $ <x> `",
+            "[[`]] <x> `",
+            "https://x/`<x>`",
+            "`` ` <x>",
+        ],
+    )
+    def test_markup_there_is_escaped(self, body: str):
+        assert "<x>" not in validate_chapter_body(body, frozenset())
+
+    def test_a_carriage_return_ends_a_line(self):
+        assert validate_chapter_body("a\r```\r<x>\r```\r<x>", frozenset()) == (
+            "a\n```\n<x>\n```\n&lt;x>"
+        )
+
+
+class TestRewriteIsStable:
+    def test_a_second_pass_changes_nothing(self):
+        body = f"<x> {_MARKUP} ![[y]] <% z %>\n```dataviewjs\n<x>\n```\n- `<x>` | ` <y>"
+        once = validate_chapter_body(body, frozenset())
+        assert validate_chapter_body(once, frozenset()) == once
+
+    def test_an_unstable_body_is_refused_without_quoting_it(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(body_validator, "_rewrite", lambda body, allowed: body + "x")
+        with pytest.raises(BodyValidationError) as excinfo:
+            validate_chapter_body("MARKER-MUST-NOT-BE-LOGGED", frozenset())
+        assert "MARKER" not in str(excinfo.value)
+
+    @pytest.mark.parametrize(
+        "unit",
+        [
+            "<% ",
+            "![[",
+            "!",
+            "<x",
+            "](",
+            "]:",
+            "`",
+            "` ",
+            "``` ",
+            "```\n",
+            "[[`a`",
+            "www.",
+            "> ",
+            "%",
+            "&colon;",
+        ],
+    )
+    def test_time_grows_with_the_length_only(self, unit: str):
+        # 400k characters, the ceiling of the largest caller.
+        body = (unit * (400_000 // len(unit) + 1))[:400_000]
+        started = time.perf_counter()
+        validate_chapter_body(body, frozenset())
+        assert time.perf_counter() - started < 5.0
 
 
 class TestNormalBodyUnchanged:
@@ -260,9 +370,3 @@ class TestNormalBodyUnchanged:
             "#flashcards\nQ: 問\nA: 答\n"
         )
         assert validate_chapter_body(body, {"ok.webp"}) == body
-
-    def test_event_handler_attribute_survives(self):
-        # Not a regression — `on*=` is outside the five-tag pattern and this
-        # PR does not address it. Pinned so nobody reads the loop as XSS cover.
-        body = '<img src=x onerror="alert(1)">'
-        assert validate_chapter_body(body, frozenset()) == body

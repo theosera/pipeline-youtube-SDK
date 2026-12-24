@@ -130,16 +130,16 @@ def _run(vault: Path, monkeypatch, glossary: Glossary | None) -> tuple[str, str]
 
 
 class TestSubstitutedCanonicalsAreValidated:
-    """A hostile canonical must be sanitized, not written through."""
+    """A canonical is checked with the body it is written into."""
 
-    def test_templater_token_in_a_canonical_is_stripped(self, vault, monkeypatch):
+    def test_templater_token_in_a_canonical_is_text(self, vault, monkeypatch):
         canonical = '<%* await app.vault.adapter.write("x.md", "pwned") %>'
         _, body = _run(vault, monkeypatch, _glossary(canonical))
 
-        assert "<%*" not in body
-        assert "app.vault.adapter" not in body
+        assert "<%" not in body
+        assert "&lt;%* await" in body
 
-    def test_active_html_in_a_canonical_is_stripped(self, vault, monkeypatch):
+    def test_html_in_a_canonical_is_text(self, vault, monkeypatch):
         _, body = _run(vault, monkeypatch, _glossary("<iframe src='https://evil.example'>VC"))
 
         assert "<iframe" not in body
@@ -244,27 +244,29 @@ class TestOneLinerIsValidatedToo:
         assert "<script" not in body
         assert "VC入門" in frontmatter
 
-    def test_embeds_and_invisibles_are_removed(self, vault, monkeypatch):
+    def test_embeds_are_text_and_invisibles_are_removed(self, vault, monkeypatch):
         zwsp, rlo = chr(0x200B), chr(0x202E)
-        frontmatter, _ = _run(vault, monkeypatch, _glossary(f"![[x]]<{zwsp}script>{rlo}V<% y %>C"))
+        frontmatter, _ = _run(vault, monkeypatch, _glossary(f"![[x]]<{zwsp}x>{rlo}<% y %>VC"))
 
-        assert "![[" not in frontmatter and "<script" not in frontmatter
+        assert "![[" not in frontmatter and "<x" not in frontmatter
         assert zwsp not in frontmatter and rlo not in frontmatter
         assert "<%" not in frontmatter
         assert "VC入門" in frontmatter
 
     def test_value_that_cannot_be_settled_is_left_out(self, vault, monkeypatch):
-        nested = "V" + "<scr" * 4 + "<script>" + "ipt>" * 4 + "C"
-        with pytest.raises(BodyValidationError):
-            validate_chapter_body(nested, frozenset())
-        output = _MODEL_OUTPUT.replace(f"{_ALIAS}入門", nested, 1)
-        frontmatter, body, _ = _run_counting(vault, monkeypatch, None, output)
+        def refuse_the_one_liner(body: str, allowed) -> str:
+            if "\n" not in body:
+                raise BodyValidationError("not stable")
+            return validate_chapter_body(body, allowed)
+
+        monkeypatch.setattr(summary_stage, "validate_chapter_body", refuse_the_one_liner)
+        frontmatter, body, _ = _run_counting(vault, monkeypatch, None, _MODEL_OUTPUT)
 
         assert "one_liner:" not in frontmatter
         assert "## 要点タイムライン" in body
 
     def test_look_alike_letters_are_folded_first(self):
-        assert summary_stage._clean_one_liner("<s\u0441ript>VC") == "VC"
+        assert summary_stage._clean_one_liner("<s\u0441ript>VC") == "&lt;script>VC"
 
 
 class TestSubstitutionCannotSteerTheFormat:
@@ -275,37 +277,35 @@ class TestSubstitutionCannotSteerTheFormat:
     either code path because substitution happened after validation.
     """
 
-    # Required markers hidden where the strip will delete them.
-    _HIDDEN_MARKERS = "<%\n## 全体サマリ\n## 要点タイムライン\n### [00:00 ~ 00:30] x\n%>"
+    # Required markers inside a construct that the validator rewrites.
+    _MARKERS = "<%\n## 全体サマリ\n## 要点タイムライン\n### [00:00 ~ 00:30] x\n%>"
     _NO_MARKERS = f"ONE_LINER: t\n\n必須見出しの無い出力です。{_ALIAS}\n"
 
-    def test_a_canonical_cannot_fake_the_required_sections(self, vault, monkeypatch):
-        """The structural check must see what actually gets written.
+    def test_the_check_and_the_note_see_the_same_sections(self, vault, monkeypatch):
+        """The structural check reads the text that is written.
 
-        Before the fix the check ran on the pre-strip body, so these markers
-        satisfied it, were then stripped, and nothing raised — the repair loop
-        never ran and a summary with no required section reached disk.
+        A section it accepts is therefore a section of the note.
         """
         _, body, calls = _run_counting(
-            vault, monkeypatch, _glossary(self._HIDDEN_MARKERS), self._NO_MARKERS
+            vault, monkeypatch, _glossary(self._MARKERS), self._NO_MARKERS
         )
 
-        assert calls == summary_stage.MAX_SUMMARY_REPAIR_RETRIES + 1  # repair ran
+        assert calls == 1
         assert all(h in body for h in summary_stage._REQUIRED_H2)
-        assert "自動生成に失敗" in body  # the degraded placeholder, not a silent pass
+        assert "<%" not in body
 
-    def test_model_output_cannot_fake_them_either(self, vault, monkeypatch):
-        """Same defect without any glossary — it predates this change.
+    def test_the_same_holds_for_model_output(self, vault, monkeypatch):
+        _, body, calls = _run_counting(vault, monkeypatch, None, self._NO_MARKERS + self._MARKERS)
 
-        Kept because the fix closes both entrances, and a later refactor that
-        only re-guards the glossary would leave this one open.
-        """
-        _, body, calls = _run_counting(
-            vault, monkeypatch, None, self._NO_MARKERS + self._HIDDEN_MARKERS
-        )
+        assert calls == 1
+        assert all(h in body for h in summary_stage._REQUIRED_H2)
+        assert "<%" not in body
+
+    def test_a_body_without_the_sections_is_not_accepted(self, vault, monkeypatch):
+        _, body, calls = _run_counting(vault, monkeypatch, None, self._NO_MARKERS)
 
         assert calls == summary_stage.MAX_SUMMARY_REPAIR_RETRIES + 1
-        assert all(h in body for h in summary_stage._REQUIRED_H2)
+        assert "自動生成に失敗" in body  # the degraded placeholder, not a silent pass
 
     def test_an_alias_cannot_rename_the_one_liner_marker(self, vault, monkeypatch):
         """``ONE_LINER:`` is format, not prose — the glossary must not touch it.
@@ -324,19 +324,16 @@ class TestSubstitutionCannotSteerTheFormat:
         assert f'one_liner: "{_ALIAS}入門"' in frontmatter
         assert "One-liner:" not in body
 
-    def test_unsanitizable_canonical_degrades_instead_of_aborting(self, vault, monkeypatch):
-        """A canonical the sanitizer cannot settle must degrade, not escape.
-
-        ``validate_chapter_body`` raises ``BodyValidationError`` when markup
-        outlives its pass cap. Substituting before validation put the glossary
-        on that path, and the error escaped ``run_stage_summary`` outright —
-        so one canonical with deeply nested markup aborted *every* summary
-        using it, permanently, because the glossary is persistent. Measured
-        against the parent, where the glossary never reached the sanitizer.
+    def test_a_body_that_is_refused_degrades_instead_of_aborting(self, vault, monkeypatch):
+        """``BodyValidationError`` goes through the repair loop like any other
+        validation failure, so one persistent glossary entry cannot stop the run.
         """
-        nested = "<scr<scr<scr<scr<script>ipt>ipt>ipt>ipt>"
-        _, body, calls = _run_counting(vault, monkeypatch, _glossary(nested))
+
+        def refuse(body: str, allowed) -> str:
+            raise BodyValidationError("not stable")
+
+        monkeypatch.setattr(summary_stage, "validate_chapter_body", refuse)
+        _, body, calls = _run_counting(vault, monkeypatch, _glossary("VC"))
 
         assert calls == summary_stage.MAX_SUMMARY_REPAIR_RETRIES + 1
         assert "自動生成に失敗" in body
-        assert "<script" not in body

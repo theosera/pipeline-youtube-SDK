@@ -26,8 +26,8 @@ def write_moc(
     """Write `00_MOC.md` with frontmatter + leader-produced body.
 
     Body passes through `validate_chapter_body` (same defense layer as
-    chapter writes) to strip disallowed embeds, HTML, and Templater
-    tokens. The file is written atomically in one `write_text` call.
+    chapter writes), so disallowed embeds, HTML, and Templater tokens read
+    as text. The file is written atomically in one `write_text` call.
 
     Homoglyphs are folded on the Leader-generated title and body UP FRONT —
     before the frontmatter and body sanitization are built — so concealment

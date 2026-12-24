@@ -446,8 +446,8 @@ def _validate_summary_output(body: str) -> str:
     """Enforce structural invariants on Stage 02 LLM output.
 
     Raises `SummaryOutputError` if required sections are missing or the
-    body is absurdly long. Strips disallowed HTML / Templater tokens
-    and unknown `![[...]]` embeds before writing.
+    body is absurdly long. HTML, Templater tokens and
+    unknown `![[...]]` embeds are made to read as text before writing.
 
     Homoglyphs are folded FIRST — before the section/range checks and before
     ``validate_chapter_body`` strips active markup. Folding after the strip
@@ -469,14 +469,11 @@ def _validate_summary_output(body: str) -> str:
         raise SummaryOutputError(f"summary body exceeds {_MAX_OUTPUT_CHARS} chars: {len(body)}")
 
     # Stage 02 output never legitimately embeds images; pass empty
-    # `allowed_assets` so any `![[...]]` is replaced with a dropped-
-    # embed comment. HTML tags and Templater syntax are always stripped.
+    # `allowed_assets` so any `![[...]]` is named in plain text. HTML tags and
+    # Templater syntax always read as text.
     #
-    # A body the sanitizer cannot settle raises ``BodyValidationError``, which
-    # is re-raised as this stage's own error so the repair loop sees it. Left
-    # to escape, one glossary canonical with deeply nested markup would abort
-    # every summary that uses it — and the glossary is persistent, so that is
-    # not a per-run failure but a permanent one.
+    # A body the validator refuses raises ``BodyValidationError``, which is
+    # re-raised as this stage's own error so callers see one failure type.
     try:
         cleaned = validate_chapter_body(body, frozenset())
     except BodyValidationError as e:
@@ -492,7 +489,7 @@ def _validate_summary_output(body: str) -> str:
         )
 
     if cleaned != body:
-        _log.info("summary body passed structural validation with content stripped")
+        _log.info("summary body passed structural validation with content rewritten")
     return cleaned
 
 

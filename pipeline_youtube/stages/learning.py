@@ -211,8 +211,7 @@ def run_stage_learning(
     LearningOutputError
         If the generated body exceeds ``_MAX_OUTPUT_CHARS``.
     BodyValidationError
-        If active markup outlives the sanitize passes (from
-        ``validate_chapter_body``). Both abort the write.
+        If ``validate_chapter_body`` refuses the body. Both abort the write.
     """
     if not summary_md_path.exists():
         raise FileNotFoundError(f"summary md not found: {summary_md_path}")

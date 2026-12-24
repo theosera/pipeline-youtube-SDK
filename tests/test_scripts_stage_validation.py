@@ -25,6 +25,7 @@ from pipeline_youtube.transcript.base import (
     TranscriptSource,
     build_result,
 )
+from pipeline_youtube.transcript.chunking import Chunk
 
 _NO_CACHE = Cache(None, enabled=False)
 _EMPTY_EXTRA = VideoExtraMetadata(description=None)
@@ -189,29 +190,18 @@ class TestFetchedCodeIsValidatedToo:
             encoding="utf-8"
         )
 
-    def test_markup_inside_fetched_code_is_stripped(self, vault, monkeypatch):
-        written = self._run_with_snippet(
-            vault, monkeypatch, "<script>fetch('https://evil.example')</script>"
-        )
+    def test_fetched_code_keeps_its_characters(self, vault, monkeypatch):
+        code = "<x y='z'>\n```\n<y>\n```\nconst ok = 1;"
+        written = self._run_with_snippet(vault, monkeypatch, code)
 
         assert "## 関連コード" in written
-        assert "<script" not in written
+        assert f"````html\n{code}\n````" in written
 
-    def test_fenced_code_gets_no_exemption(self, vault, monkeypatch):
-        """Decision 1 = (A): accept the strip, do not special-case fences.
+    def test_templater_tokens_in_fetched_code_are_text(self, vault, monkeypatch):
+        written = self._run_with_snippet(vault, monkeypatch, "<% x %>")
 
-        ``validate_chapter_body`` is fence-blind, so legitimate HTML in a
-        fetched snippet is removed along with the hostile kind. Pinned here
-        because it is a real cost of (A), not an accident: exempting fences
-        would mean one validator carrying two policies, and the same
-        fence-blindness already applies to Stage 04 (S02).
-        """
-        written = self._run_with_snippet(
-            vault, monkeypatch, "<style>body{color:red}</style>\nconst ok = 1;"
-        )
-
-        assert "const ok = 1;" in written
-        assert "<style" not in written
+        assert "<%" not in written
+        assert "&lt;% x %>" in written
 
 
 class TestInputLengthCeiling:
@@ -293,38 +283,24 @@ class TestInputLengthCeiling:
         assert cues[-1] in written
 
 
-class TestCurrentValidatorLimits:
-    """Pins what validation does *not* cover, without claiming it is desirable.
+class TestCaptionsAreText:
+    """A caption cue is plain text: the note shows its characters."""
 
-    ``validate_chapter_body`` removes five tag names. Event-handler attributes
-    and ``javascript:`` URLs are outside that pattern by design (S01 documents
-    it), so they reach disk. Fixing that means rewriting the validator, which
-    is a different review perspective from wiring Stage 01 into it.
+    @pytest.mark.parametrize("cue", ["<x y=z>", "<x<y>z>", "<!-- x", '<a href="x:y">z</a>'])
+    def test_markup_in_a_cue_is_shown_as_typed(self, vault, monkeypatch, cue):
+        written = _run(vault, monkeypatch, [cue]).read_text(encoding="utf-8")
 
-    The first case is the sharp edge and the reason this class exists: removal
-    splices the surrounding text, so markup the browser would *not* have
-    executed can come out executable. Measured with ``html.parser``:
+        assert cue.replace("<", "&lt;") in written
 
-        <im<script>g src=x onerror=alert(1)>   -> tag='im<script', attrs=[]
-        <img src=x onerror=alert(1)>           -> tag='img', onerror=alert(1)
+    def test_an_image_in_a_cue_is_a_link(self, vault, monkeypatch):
+        written = _run(vault, monkeypatch, ["![x](https://x/y)"]).read_text(encoding="utf-8")
 
-    Before this wiring Stage 01 wrote the first form (inert); it now writes
-    the second (live). Strictly narrower than what it replaces — the same cue
-    previously delivered `<script>` and `<%* … %>` untouched — but it is a new
-    exposure, not a pre-existing one, and it is pinned here so the follow-up
-    that hardens the validator has a test to flip.
-    """
+        assert " [x](https://x/y)" in written
+        assert "![" not in written
 
-    def test_tag_removal_can_splice_a_live_handler(self, vault, monkeypatch):
-        written = _run(vault, monkeypatch, ["<im<script>g src=x onerror=alert(1)>"]).read_text(
-            encoding="utf-8"
-        )
+    def test_one_chunk_is_one_line(self):
+        chunk = Chunk(start=5.0, text="x\n```\ny\u2028z")
+        lines = scripts_stage._render_chunks(_video(), [chunk]).split("\n")
 
-        assert "<img src=x onerror=alert(1)>" in written
-
-    def test_javascript_urls_are_not_stripped(self, vault, monkeypatch):
-        written = _run(vault, monkeypatch, ['<a href="javascript:alert(1)">x</a>']).read_text(
-            encoding="utf-8"
-        )
-
-        assert 'href="javascript:alert(1)"' in written
+        assert len(lines) == 1
+        assert lines[0].endswith(") x ``` y z")
