@@ -354,6 +354,8 @@ class TestTextOutsideCodeIsText:
             "> a\n>     ~~~\n>     <x>\n>     ~~~",
             "```\n    ```\n```\n<x>\n```",
             "`<x>` $ y",
+            "```x | y |\n|---|---|\n<x>\n```",
+            "> ~~~ | x |\n> | --- |\n> <x>\n> ~~~",
         ],
     )
     def test_markup_there_is_escaped(self, body: str):

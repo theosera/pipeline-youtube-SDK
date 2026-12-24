@@ -109,7 +109,8 @@ def _fence_end(lines: list[str], start: int) -> int | None:
         return None
     prefix, run, info = opened.groups()
     mark = run[0]
-    if mark == "`" and "`" in info:
+    # With a `|`, the line can also be the head of a table.
+    if (mark == "`" and "`" in info) or "|" in info:
         return None
 
     quoted = ">" in prefix
