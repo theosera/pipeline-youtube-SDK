@@ -123,7 +123,7 @@ class TestValidateYouTubeUrlRejected:
 
     def test_playlist_id_uses_the_youtube_alphabet(self):
         with pytest.raises(ValueError, match="playlist ID"):
-            validate_youtube_url("https://www.youtube.com/playlist?list=x/y")
+            validate_youtube_url("https://www.youtube.com/playlist?list=xx/y")
 
     @pytest.mark.parametrize(
         "url",
@@ -132,6 +132,7 @@ class TestValidateYouTubeUrlRejected:
             "https://youtu.be/",
             "https://www.youtube.com/watch",
             "https://www.youtube.com/embed/videoseries",
+            "https://www.youtube.com/embed/live_stream?channel=x",
             f"https://www.youtube.com/playlist?v={_ID}",
         ],
     )
@@ -145,7 +146,9 @@ class TestIsYouTubeVideoId:
     def test_eleven_characters_of_the_alphabet(self, value: str):
         assert is_youtube_video_id(value)
 
-    @pytest.mark.parametrize("value", ["", "x", _ID + "x", _ID + "\n", "x/y/z/x/y/z", None, 1])
+    @pytest.mark.parametrize(
+        "value", ["", "x", _ID + "x", _ID + "\n", "x/y/z/x/y/z", None, 12345678901]
+    )
     def test_anything_else_is_not_an_id(self, value: object):
         assert not is_youtube_video_id(value)
 

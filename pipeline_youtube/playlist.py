@@ -42,9 +42,9 @@ _CANONICAL_PREFIXES = ("/shorts/", "/live/", "/embed/")
 # Playlist IDs have no single length (`WL`, `PL…`, `OLAK5uy_…`), only an alphabet.
 _PLAYLIST_ID_RE = re.compile(r"[A-Za-z0-9_-]{2,100}")
 
-# `/embed/videoseries?list=…` names a playlist. The word happens to have the
-# length of a video ID, so it is excluded by name.
-_EMBED_PLAYLIST_SEGMENT = "videoseries"
+# `/embed/videoseries?list=…` names a playlist and `/embed/live_stream` a
+# channel. Both words have the length of a video ID, so they are excluded by name.
+_EMBED_WORDS = frozenset({"videoseries", "live_stream"})
 
 
 def _validate_path(hostname: str, path: str) -> None:
@@ -70,7 +70,7 @@ def _video_id_segment(host: str, path: str) -> str | None:
     if host == "youtu.be":
         return segments[1] if len(segments) > 1 and segments[1] else None
     if path.startswith(_CANONICAL_PREFIXES):
-        return None if segments[2] == _EMBED_PLAYLIST_SEGMENT else segments[2]
+        return None if segments[2] in _EMBED_WORDS else segments[2]
     return None
 
 
