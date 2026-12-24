@@ -49,6 +49,7 @@ from ..sanitize import sanitize_untrusted_text, wrap_untrusted
 from ..services.confusables import (
     fold_markdown_mixed_script_confusables,
     fold_mixed_script_confusables,
+    strip_invisibles,
 )
 from ..synthesis.body_validator import BodyValidationError, validate_chapter_body
 from ..transcript.base import TranscriptResult
@@ -276,10 +277,10 @@ def run_stage_summary(
     # The body is already homoglyph-folded inside _validate_summary_output
     # (folded BEFORE the HTML/embed/Templater strip so a Cyrillic-obfuscated
     # tag cannot re-materialize as active markup after sanitization). The
-    # one-liner is extracted upstream of that validation, so fold it here
+    # one-liner is extracted upstream of that validation, so check it here
     # before it is persisted to frontmatter.
     if one_liner is not None:
-        one_liner = fold_mixed_script_confusables(one_liner)
+        one_liner = _clean_one_liner(one_liner)
     _append_body(summary_md_path, body_to_write)
     if one_liner is not None:
         _persist_one_liner(summary_md_path, one_liner)
@@ -511,6 +512,21 @@ def _extract_one_liner(body: str) -> tuple[str | None, str]:
             return (value or None, remaining.strip())
         return None, body
     return None, body
+
+
+def _clean_one_liner(value: str) -> str | None:
+    """Give the one-liner the same checks as the body; None drops it.
+
+    Same order as ``_validate_summary_output``: fold first, then strip, so
+    nothing can turn back into markup afterwards.
+    """
+    folded = fold_mixed_script_confusables(strip_invisibles(value)[0])
+    try:
+        cleaned = validate_chapter_body(folded, frozenset()).strip()
+    except BodyValidationError:
+        _log.warning("one-liner could not be sanitized; leaving it out")
+        return None
+    return cleaned or None
 
 
 def _persist_one_liner(summary_md_path: Path, one_liner: str) -> None:

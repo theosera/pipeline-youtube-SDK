@@ -55,6 +55,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from ..path_safety import ensure_safe_path
 from ..playlist import VideoMeta
+from ..synthesis.body_validator import validate_chapter_body
 from .capture_backend import CaptureBackend, HostCaptureBackend
 
 if TYPE_CHECKING:
@@ -1030,8 +1031,13 @@ def _extract_gif(
 
 
 def _render_body(outcomes: list[CaptureOutcome]) -> str:
-    """Render capture md body: one range per block."""
+    """Render capture md body: one range per block.
+
+    The result is validated like every other note body, with exactly the clips
+    rendered here allowed.
+    """
     blocks: list[str] = []
+    embeds: set[str] = set()
     for outcome in outcomes:
         rng = outcome.range
         header = f"[{rng.start_mmss} ~ {rng.end_mmss}]"
@@ -1042,10 +1048,11 @@ def _render_body(outcomes: list[CaptureOutcome]) -> str:
             # links would collide on basename and Obsidian would resolve them
             # ambiguously. `{playlist_folder}/{name}` is a unique path suffix.
             embed = f"{outcome.image_path.parent.name}/{outcome.image_path.name}"
+            embeds.add(embed)
             blocks.append(f"{header}\n![[{embed}]]")
         else:
             blocks.append(f"{header}\n<!-- capture failed: {outcome.error} -->")
-    return "\n\n".join(blocks) + "\n"
+    return validate_chapter_body("\n\n".join(blocks) + "\n", embeds)
 
 
 def _append_body(path: Path, body: str) -> None:

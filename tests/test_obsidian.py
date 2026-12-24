@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from pipeline_youtube.obsidian import (
     _escape_yaml,
     build_frontmatter,
@@ -166,6 +168,26 @@ class TestEscapeYaml:
     def test_yaml_separator_neutralized(self):
         assert _escape_yaml("foo---bar") == "foo\\-\\-\\-bar"
 
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            ("a <% b %> c", "a < % b % > c"),
+            ("<%* b -%>", "< %* b -% >"),
+            ("a <% b", "a < % b"),
+            ("a %> b", "a % > b"),
+            ("<%>", "< % >"),
+            ("<<%%>>", "<< %% >>"),
+            # The pair only forms once "\r" is dropped.
+            ("a <\r% b %\r> c", "a < % b % > c"),
+        ],
+    )
+    def test_value_is_written_as_plain_text(self, raw, expected):
+        assert _escape_yaml(raw) == expected
+
+    @pytest.mark.parametrize("raw", ["50% off", "a < b", "x > y", "100 % 7", "< %", "% >", "-> <-"])
+    def test_ordinary_punctuation_is_kept(self, raw):
+        assert _escape_yaml(raw) == raw
+
     def test_empty(self):
         assert _escape_yaml("") == ""
 
@@ -233,6 +255,24 @@ class TestBuildFrontmatter:
         fm = build_frontmatter(dt, "T", extra={"playlist": f"My{zwsp}{rlo}List", "video_id": "v1"})
         assert 'playlist: "MyList"' in fm
         assert zwsp not in fm and rlo not in fm
+
+    def test_every_value_is_plain_text(self):
+        # One value per slot, plus a pair that only forms once the zero-width
+        # char between its two halves has been stripped.
+        zwsp = chr(0x200B)
+        fm = build_frontmatter(
+            datetime(2026, 4, 14, 21, 41),
+            "T <% a %>",
+            url="https://example.com/<% b %>",
+            extra={
+                "playlist": f"P <{zwsp}% c %{zwsp}>",
+                "one_liner": "open <% only",
+                "category": "close %> only",
+            },
+        )
+        assert "<%" not in fm and "%>" not in fm
+        assert 'title: "T < % a % >"' in fm
+        assert 'playlist: "P < % c % >"' in fm
 
 
 class TestFilenameConcealment:

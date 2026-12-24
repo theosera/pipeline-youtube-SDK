@@ -5,6 +5,7 @@ behavior, dry-run write suppression, and the no-transcript abort.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import datetime
 from pathlib import Path
@@ -138,7 +139,14 @@ def _run(vault: Path, **overrides):
         "vault_root": vault,
     }
     kwargs.update(overrides)
-    return handson_mod.run_stage_handson(_video(duration=9000), **kwargs)
+    video = kwargs.pop("video", None) or _video(duration=9000)
+    return handson_mod.run_stage_handson(video, **kwargs)
+
+
+def _run_titled(vault: Path, title: str):
+    return _run(
+        vault, folder_title=title, video=dataclasses.replace(_video(duration=9000), title=title)
+    )
 
 
 class TestRunStageHandson:
@@ -167,6 +175,23 @@ class TestRunStageHandson:
         # The step note embeds its clip (positional mapping).
         step1 = (handson / "01_前半を実践.md").read_text(encoding="utf-8")
         assert f"![[{folder}/pyt_vid001_h00.webp]]" in step1
+
+    def test_every_note_is_plain_for_any_title(self, vault: Path, monkeypatch):
+        _stub_pipeline(monkeypatch)
+        raw = "T <%* x %> %3C%25 y %25%3E ]] ![[other]] [[ U"
+        result = _run_titled(vault, raw)
+        assert result.error is None
+        notes = sorted(vault.rglob("*.md"))
+        assert len(notes) >= 4
+        for note in notes:
+            text = note.read_text(encoding="utf-8")
+            assert "<%" not in text and "%>" not in text
+            assert "![[other]]" not in text.split("\n---\n", 1)[1]
+        steps = [n for n in notes if n.name[:3] in ("01_", "02_")]
+        assert len(steps) == 2
+        for step in steps:
+            body = step.read_text(encoding="utf-8").split("\n---\n", 1)[1]
+            assert body.count("![[") == 1 and body.count("]]") == 1
 
     def test_duration_derived_from_snippets_when_missing(self, vault: Path, monkeypatch):
         _stub_pipeline(monkeypatch)

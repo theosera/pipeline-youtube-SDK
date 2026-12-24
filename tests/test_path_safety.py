@@ -202,3 +202,40 @@ class TestInjectedVaultRoot:
         finally:
             link.unlink()
         assert out == "Foo/bar"
+
+
+# =====================================================
+# 6. The returned path keeps the caller's own spelling
+# =====================================================
+
+
+class TestReturnedSpelling:
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "2026-12-24-0900 100%25 done",
+            "2026-12-24-0900 a%20b",
+            "2026-12-24-0900 %3Ca%3E",
+            "2026-12-24-0900 a%2Fb",
+            "2026-12-24-0900 a%0Ab",
+            "2026-12-24-0900 50% off",
+        ],
+    )
+    def test_percent_sequences_are_returned_as_given(self, tmp_path: Path, name: str):
+        assert ensure_safe_path(f"Foo/{name}", vault_root=tmp_path) == f"Foo{os.sep}{name}"
+
+    @pytest.mark.parametrize(
+        "proposed",
+        ["%2Fetc/passwd", "%7E/secret", "C%3A/x", "a/%2e%2e/b", "a%5C..%5Cb", "a/.%2e/b"],
+    )
+    def test_decoded_form_is_still_checked(self, tmp_path: Path, proposed: str):
+        assert ensure_safe_path(proposed, vault_root=tmp_path) == FALLBACK_PATH
+
+    def test_decoded_form_is_checked_for_links_too(self, tmp_path: Path):
+        outside = tmp_path.parent / (tmp_path.name + "_outside")
+        outside.mkdir()
+        try:
+            (tmp_path / "a b").symlink_to(outside)
+        except OSError:
+            pytest.skip("symlinks not supported on this filesystem")
+        assert ensure_safe_path("a%20b", vault_root=tmp_path) == FALLBACK_PATH

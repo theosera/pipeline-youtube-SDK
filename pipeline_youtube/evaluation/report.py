@@ -93,6 +93,8 @@ def write_evaluation_loop(iteration: EvaluationIteration, eval_dir: Path) -> Pat
 
 def write_evaluation_summary(result: EvaluationLoopResult, eval_dir: Path) -> Path:
     """Render a human-readable markdown summary of all loops. Returns path."""
+    from ..synthesis.body_validator import validate_chapter_body
+
     eval_dir.mkdir(parents=True, exist_ok=True)
     lines = ["# 評価サマリ", "", f"- ループ実行回数: {result.loops_run}"]
     if result.skipped:
@@ -121,7 +123,8 @@ def write_evaluation_summary(result: EvaluationLoopResult, eval_dir: Path) -> Pa
             target = f.target_video_id or f.target_scope
             lines.append(f"  - [{f.perspective}] {f.description} (→ {target})")
     path = eval_dir / "summary.md"
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    text = validate_chapter_body("\n".join(lines) + "\n", frozenset())
+    path.write_text(text, encoding="utf-8")
     return path
 
 

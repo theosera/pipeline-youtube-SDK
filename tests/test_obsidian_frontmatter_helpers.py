@@ -127,3 +127,18 @@ class TestUpsertFrontmatterField:
         out = upsert_frontmatter_field(md, "k", "v")
         assert "# body" in out
         assert "- item" in out
+
+
+def test_upsert_writes_plain_text_for_new_and_existing_keys():
+    md = '---\ntitle: "old"\n---\n\nbody\n'
+    for key in ("title", "one_liner"):
+        out = upsert_frontmatter_field(md, key, "x <% y %> z")
+        assert f'{key}: "x < % y % > z"' in out
+        assert "<%" not in out and "%>" not in out
+        assert out.endswith("---\n\nbody\n")
+
+
+def test_upsert_drops_invisible_characters():
+    zwsp, rlo = chr(0x200B), chr(0x202E)
+    out = upsert_frontmatter_field('---\ntitle: "t"\n---\n', "one_liner", f"a{zwsp}b{rlo}c")
+    assert 'one_liner: "abc"' in out

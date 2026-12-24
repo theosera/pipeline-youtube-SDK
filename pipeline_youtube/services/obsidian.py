@@ -21,6 +21,12 @@ from .confusables import strip_invisibles
 
 _FILENAME_UNSAFE_RE = re.compile(r'[\\/:*?"<>|]')
 _WHITESPACE_RE = re.compile(r"\s+")
+# Names end up inside ``![[…]]`` targets, where a doubled bracket is a delimiter.
+# A single one (``[LLM] Talk``) is kept: there the name is followed by ``/file``.
+_DOUBLED_BRACKET_RE = re.compile(r"([\[\]])\1+")
+# ``ensure_safe_path`` also checks the percent-decoded form of a path, so an
+# encoded separator gets the same treatment as a literal one.
+_ENCODED_SEPARATOR_RE = re.compile(r"%(?:2f|5c)", re.IGNORECASE)
 
 
 def sanitize_title_for_filename(raw: str | None) -> str:
@@ -39,6 +45,8 @@ def sanitize_title_for_filename(raw: str | None) -> str:
         return ""
     cleaned, _ = strip_invisibles(raw)
     cleaned = _FILENAME_UNSAFE_RE.sub(" ", cleaned)
+    cleaned = _ENCODED_SEPARATOR_RE.sub(" ", cleaned)
+    cleaned = _DOUBLED_BRACKET_RE.sub(r"\1", cleaned)
     cleaned = _WHITESPACE_RE.sub(" ", cleaned)
     return cleaned.strip()
 
@@ -114,7 +122,13 @@ def resolve_unique_path(folder: Path, base_name: str, ext: str = ".md") -> Path:
 
 
 def _escape_yaml(s: str | None) -> str:
-    """YAML-safe escape, matching pipeline/storage.ts escapeFrontmatter."""
+    """YAML-safe escape, based on pipeline/storage.ts escapeFrontmatter.
+
+    Every frontmatter value goes through here, so a value stays plain text for
+    whatever reads the note afterwards: template delimiters are separated with a
+    space. Each half is handled on its own, because the note body follows in the
+    same file, and last, because dropping ``\\r`` can bring two halves together.
+    """
     if not s:
         return ""
     return (
@@ -123,6 +137,8 @@ def _escape_yaml(s: str | None) -> str:
         .replace("\n", " ")
         .replace("\r", "")
         .replace("---", "\\-\\-\\-")
+        .replace("<%", "< %")
+        .replace("%>", "% >")
     )
 
 
@@ -243,7 +259,8 @@ def upsert_frontmatter_field(md_text: str, key: str, value: str) -> str:
         return md_text
     head = md_text[: end + 1]
     tail = md_text[end + 1 :]
-    line = _FRONTMATTER_FIELD_TEMPLATE.format(key=key, value=_escape_yaml(value))
+    safe_value = strip_invisibles(value)[0]
+    line = _FRONTMATTER_FIELD_TEMPLATE.format(key=key, value=_escape_yaml(safe_value))
     existing = re.compile(rf"^{re.escape(key)}:.*$", re.MULTILINE)
     if existing.search(head):
         head = existing.sub(line, head, count=1)

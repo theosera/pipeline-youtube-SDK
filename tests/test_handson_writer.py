@@ -262,3 +262,36 @@ class TestWriteMeta:
         path = write_handson_meta(meta, handson_dir / "_meta")
         assert path.name == HANDSON_META_FILENAME
         assert json.loads(path.read_text(encoding="utf-8")) == meta
+
+
+class TestAssembledBody:
+    """The checks cover the finished note, not only the model's part of it."""
+
+    @staticmethod
+    def _write(tmp_path, embed):
+        path = write_step_note(
+            StepBody(1, "環境構築", "本文。"),
+            _step(),
+            [],
+            embed,
+            tmp_path,
+            run_time=_RUN_TIME,
+            video=_video(),
+        )
+        return path.read_text(encoding="utf-8")
+
+    def test_plain_and_single_bracket_folders_are_kept(self, tmp_path):
+        for folder in ("2026-12-24-0900 Title", "2026-12-24-0900 [LLM] 100% Title"):
+            text = self._write(tmp_path, f"{folder}/clip.webp")
+            assert f"![[{folder}/clip.webp]]" in text
+
+    def test_target_that_is_more_than_one_link_is_dropped(self, tmp_path):
+        text = self._write(tmp_path, "2026-12-24-0900 a]] ![[other]] ![[b/clip.webp")
+        assert "![[" not in text
+        assert "本文。" in text
+
+    def test_markup_in_the_target_is_not_written(self, tmp_path):
+        text = self._write(tmp_path, "2026-12-24-0900 <% a %>/clip.webp")
+        body = text.split("---\n", 2)[2]
+        assert "<%" not in body and "%>" not in body
+        assert "本文。" in body
