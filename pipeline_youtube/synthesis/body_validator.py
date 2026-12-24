@@ -93,8 +93,8 @@ _FENCE_RUN_RE = re.compile(r"`{3,}|~{3,}")
 _BACKTICKS_RE = re.compile(r"`+")
 # The end of a link that is complete and holds nothing to pair up.
 _PLAIN_LINK_TAIL_RE = re.compile(r"\]\([^\s()<>\"'`\\]*\)")
-# Escaped backtick, math, link, reference definition, reference, footnote.
-_TAKES_A_BACKTICK = ("\\`", "$", "](", "]:", "][", "[^")
+# Escaped backtick, math, reference definition, reference, footnote.
+_TAKES_A_BACKTICK = ("\\`", "$", "]:", "][", "[^")
 
 
 class BodyValidationError(ValueError):
@@ -201,8 +201,10 @@ def _block_code_spans(block: list[str]) -> list[list[tuple[int, int]]] | None:
     text = "\n".join(block)
     if "`" not in text:
         return [[] for _ in block]
-    text = _PLAIN_LINK_TAIL_RE.sub("", _BANG_RUN_RE.sub("", text))  # as it will be written
+    text = _BANG_RUN_RE.sub("", text)  # as it will be written
     if any(mark in text for mark in _TAKES_A_BACKTICK):
+        return None
+    if "](" in _PLAIN_LINK_TAIL_RE.sub("", text):
         return None
     found: list[list[tuple[int, int]]] = []
     for line in block:
