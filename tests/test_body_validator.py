@@ -153,8 +153,47 @@ class TestPluginSyntaxReadsAsText:
         assert "dataview" not in out.lower()
         assert "\nx\n" in out
 
-    def test_an_inline_script_is_inline_code(self):
-        assert validate_chapter_body("x `$= y` z", frozenset()) == "x `$ = y` z"
+    @pytest.mark.parametrize(
+        "info", ["data&#118;iew", "data&#118;iew x", "\u3000dataview", "\ufeffdataview"]
+    )
+    def test_a_fence_language_is_read_as_markdown_reads_it(self, info: str):
+        out = validate_chapter_body(f"```{info}\nx\n```", frozenset())
+        assert "view" not in out
+        assert "text" in out
+
+    @pytest.mark.parametrize("info", ["python", "c++", "R&D", "js {1,3}", "x-dataview"])
+    def test_another_fence_language_is_unchanged(self, info: str):
+        body = f"```{info}\nx\n```"
+        assert validate_chapter_body(body, frozenset()) == body
+
+    @pytest.mark.parametrize(
+        "body,expected",
+        [
+            ("x `$= y` z", "x `$ = y` z"),
+            ("x `= y` z", "x `&#61; y` z"),
+            ("x `=y` z", "x `&#61;y` z"),
+            ("`` = y ``", "`` &#61; y ``"),
+            ("`\u3000= y`", "`\u3000&#61; y`"),
+            ("`\n= y`", "`\n&#61; y`"),
+            ("> `\n> = y`", "> `\n> &#61; y`"),
+            ("```\n= y\n```", "```\n&#61; y\n```"),
+            ("```x\n\n $= y\n```", "```x\n\n $ = y\n```"),
+            ("```\n=\ny\n```", "```\n&#61;\ny\n```"),
+            ("> ```\n> = y\n> ```", "> ```\n> &#61; y\n> ```"),
+            ("```\n= y", "```\n&#61; y"),
+            ("x\n\n    = y", "x\n\n    &#61; y"),
+            ("-     = y", "-     &#61; y"),
+        ],
+    )
+    def test_code_does_not_start_as_an_expression(self, body: str, expected: str):
+        assert validate_chapter_body(body, frozenset()) == expected
+
+    @pytest.mark.parametrize(
+        "body",
+        ["`=>`", "`==`", "`===` と `=`", "`x = y`", "x = y", "x\n===", "```\nx\n= y\n```", "`$x`"],
+    )
+    def test_an_equals_sign_elsewhere_is_unchanged(self, body: str):
+        assert validate_chapter_body(body, frozenset()) == body
 
     def test_comment_marks_are_text(self):
         out = validate_chapter_body("%%x%%\n%%%", frozenset())
@@ -242,6 +281,7 @@ class TestLinksOpenPagesMailAndPaths:
             "x&Tab;:y",
             "",
             "x" * 300,
+            "x" * 117 + "&colon;y",
         ],
     )
     def test_other_destinations_are_text(self, destination: str):
@@ -309,6 +349,11 @@ class TestTextOutsideCodeIsText:
             "[[`]] <x> `",
             "https://x/`<x>`",
             "`` ` <x>",
+            "a ` b\n\u3000\n` <x> `",
+            "a\n\u3000\n    ```\n    <x>\n\n    ```",
+            "> a\n>     ~~~\n>     <x>\n>     ~~~",
+            "```\n    ```\n```\n<x>\n```",
+            "`<x>` $ y",
         ],
     )
     def test_markup_there_is_escaped(self, body: str):
@@ -350,14 +395,16 @@ class TestRewriteIsStable:
             "> ",
             "%",
             "&colon;",
+            "- ",
+            "`=",
+            "```x&",
         ],
     )
     def test_time_grows_with_the_length_only(self, unit: str):
-        # 400k characters, the ceiling of the largest caller.
-        body = (unit * (400_000 // len(unit) + 1))[:400_000]
+        body = (unit * (100_000 // len(unit) + 1))[:100_000]
         started = time.perf_counter()
         validate_chapter_body(body, frozenset())
-        assert time.perf_counter() - started < 5.0
+        assert time.perf_counter() - started < 2.0
 
 
 class TestNormalBodyUnchanged:

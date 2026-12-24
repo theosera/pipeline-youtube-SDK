@@ -14,14 +14,16 @@ made of:
 - Links open web pages, mail and vault paths; a destination with any other
   scheme is text.
 - Templater tokens and Dataview code are text everywhere, code included,
-  because their plugins read the file rather than the rendering. ``%%`` comment
+  because their plugins also read code. Dataview takes a fence by its language
+  and any other code by its first characters (``=`` or ``$=``). ``%%`` comment
   marks are text outside code.
 
 Fenced code and inline code keep their characters. That is only correct where
 every Markdown reader agrees that the text is code, so code is recognised by
 narrow rules (``_fence_end``, ``_code_spans``) and everything outside them is
 handled as prose. The visible cost of a missed code block is a literal
-``&lt;`` in it.
+``&lt;`` in it. A line is blank only when it holds nothing but spaces and tabs,
+as in Markdown: an ideographic space is text.
 
 Apart from the ``!`` of an image, text is rewritten in place and never deleted,
 so characters that were apart stay apart.
@@ -47,10 +49,16 @@ _OPEN_ENDED_RE = re.compile(r"[`\\]|\]\((?![^()\s]*\))")
 
 _TEMPLATER_OPEN = "<%"
 
-_DATAVIEW_FENCE_RE = re.compile(
-    r"((?<!`)`{3,}|(?<!~)~{3,})([ \t]*)dataview(?:js)?\b", re.IGNORECASE
-)
-_DATAVIEW_INLINE_RE = re.compile(r"(`[ \t]*\$)=")
+_BLANK = " \t"
+
+_FENCE_LANGUAGE_RE = re.compile(r"((?<!`)`{3,}|(?<!~)~{3,})((?:[^\S\n]|\ufeff)*)([^\s`~]+)")
+_DATAVIEW_RE = re.compile(r"dataview(?:js)?\b", re.IGNORECASE)
+# The first characters of a line or of inline code. Outside code the entity
+# reads as the same `=`; `=>`, `==` and a lone inline `=` start no expression.
+_CODE_HEAD = r"^(?:[\s\ufeff>]|[-+*][ \t]|\d{1,9}[.)][ \t])*|`[\s\ufeff]*"
+_QUERY_HEAD_RE = re.compile(rf"({_CODE_HEAD})(?:(\$)=|=(?![=>]|[ \t]*`))")
+_FENCED_QUERY_HEAD_RE = re.compile(r"([\s\ufeff>]*)(?:(\$)=|=(?![=>]))")
+_LEADING_SPACE_RE = re.compile(r"[\s\ufeff>]*")
 
 _MARKUP_OPEN_RE = re.compile(r"<(?=[A-Za-z/!?])")
 _MARKUP_OPEN_KEEP_BR_RE = re.compile(r"<(?!br ?/?>)(?=[A-Za-z/!?])", re.IGNORECASE)
@@ -86,6 +94,10 @@ class BodyValidationError(ValueError):
 # --- code recognition ------------------------------------------------------
 
 
+def _is_blank(line: str) -> bool:
+    return line.strip(_BLANK) == ""
+
+
 def _fence_end(lines: list[str], start: int) -> int | None:
     """Index of the line closing the fence opened at ``start``, or None.
 
@@ -108,7 +120,7 @@ def _fence_end(lines: list[str], start: int) -> int | None:
     # From four columns on, a fence right below a text line can also be the
     # continuation of that paragraph. It is code either way only as a backtick
     # run that opens and closes inside the one paragraph.
-    follows_text = start > 0 and lines[start - 1].strip() != ""
+    follows_text = start > 0 and not _is_blank(lines[start - 1])
     may_continue_paragraph = not quoted and len(prefix) > 3 and follows_text
     if may_continue_paragraph and mark == "~":
         return None
@@ -124,8 +136,7 @@ def _fence_end(lines: list[str], start: int) -> int | None:
         if not line.startswith(prefix):
             # A line outside the prefix ends the list item or quote that holds
             # the fence. Blank lines do not end a list item.
-            blank = line.strip() == ""
-            if blank and not quoted and not may_continue_paragraph:
+            if _is_blank(line) and not quoted and not may_continue_paragraph:
                 continue
             if quoted and line == prefix.rstrip():
                 continue
@@ -167,8 +178,8 @@ def _code_spans(line: str) -> list[tuple[int, int]] | None:
         before = _BANG_RUN_RE.sub("", line[pos:start])  # as it will be written
         if "|" in line[start:end] or "$" in before or before.rfind("[[") > before.rfind("]]"):
             return None
-        if before and not before[-1].isspace():
-            word = before.split()[-1]
+        if before and before[-1] not in _BLANK:
+            word = before.replace("\t", " ").rsplit(" ", 1)[-1]
             if "://" in word or "www." in word:
                 return None
         pos = end
@@ -176,6 +187,34 @@ def _code_spans(line: str) -> list[tuple[int, int]] | None:
 
 
 # --- rewriting -------------------------------------------------------------
+
+
+def _name_fence_language(match: re.Match[str]) -> str:
+    """Name a Dataview fence ``text``; the name may be spelled with entities."""
+    run, space, language = match.groups()
+    if _DATAVIEW_RE.match(html.unescape(language)) is None:
+        return match.group(0)
+    return f"{run}{space}text"
+
+
+def _escape_query_head(match: re.Match[str]) -> str:
+    lead, script = match.groups()
+    return f"{lead}$ =" if script else f"{lead}&#61;"
+
+
+def _escape_fenced_query(lines: list[str]) -> list[str]:
+    """Rewrite the first characters of a fenced block's content.
+
+    ``lines`` runs from the opening fence to the closing one.
+    """
+    for i in range(1, len(lines) - 1):
+        if _LEADING_SPACE_RE.fullmatch(lines[i]) is None:
+            first = _FENCED_QUERY_HEAD_RE.match(lines[i])
+            if first is None:
+                return lines
+            changed = _escape_query_head(first) + lines[i][first.end() :]
+            return [*lines[:i], changed, *lines[i + 1 :]]
+    return lines
 
 
 def _is_plain_destination(raw: str) -> bool:
@@ -266,8 +305,7 @@ def _rewrite(body: str, allowed: frozenset[str]) -> str:
     body = _OPENER_RUN_RE.sub("!", body)
     body = _EMBED_OR_OPENER_RE.sub(lambda match: _drop_embed(match, allowed), body)
     body = body.replace(_TEMPLATER_OPEN, "&lt;%")
-    body = _DATAVIEW_FENCE_RE.sub(r"\1\2text", body)
-    body = _DATAVIEW_INLINE_RE.sub(r"\1 =", body)
+    body = _FENCE_LANGUAGE_RE.sub(_name_fence_language, body)
 
     lines = body.split("\n")
     out: list[str] = []
@@ -281,18 +319,18 @@ def _rewrite(body: str, allowed: frozenset[str]) -> str:
         if end is not None:
             out += _escape_block(block)
             block = []
-            out += lines[i : end + 1]
+            out += _escape_fenced_query(lines[i : end + 1])
             i = end + 1
             continue
         line = lines[i]
         if _FENCE_RUN_RE.search(line) or "$$" in line:
             fences_certain = False
-        if line.strip() == "":
+        if _is_blank(line):
             out += _escape_block(block)
             block = []
             out.append(line)
         else:
-            block.append(line)
+            block.append(_QUERY_HEAD_RE.sub(_escape_query_head, line))
         i += 1
     out += _escape_block(block)
     return "\n".join(out)
