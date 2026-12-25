@@ -93,8 +93,8 @@ _FENCE_RUN_RE = re.compile(r"`{3,}|~{3,}")
 _BACKTICKS_RE = re.compile(r"`+")
 # The end of a link that is complete and holds nothing to pair up.
 _PLAIN_LINK_TAIL_RE = re.compile(r"\]\([^\s()<>\"'`\\]*\)")
-# Escaped backtick, math, reference definition, reference, footnote.
-_TAKES_A_BACKTICK = ("\\`", "$", "]:", "][", "[^")
+# Escaped backtick, math, reference definition, reference, footnote, inline footnote.
+_TAKES_A_BACKTICK = ("\\`", "$", "]:", "][", "[^", "^[")
 
 
 class BodyValidationError(ValueError):
