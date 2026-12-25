@@ -56,11 +56,11 @@ class TestValidatorStripsUnsafe:
         out = _validate_summary_output(body)
         assert "<script>" not in out
 
-    def test_strips_templater_tokens(self):
+    def test_templater_tokens_read_as_text(self):
         body = VALID + "\n<% tp.user.name %>\n"
         out = _validate_summary_output(body)
         assert "<%" not in out
-        assert "%>" not in out
+        assert "&lt;% tp.user.name" in out
 
     def test_drops_unexpected_embeds(self):
         """Stage 02 never legitimately uses `![[...]]`; any occurrence is stripped."""

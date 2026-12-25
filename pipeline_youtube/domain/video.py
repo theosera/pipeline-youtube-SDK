@@ -2,7 +2,20 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from typing import TypeGuard
+
+_YOUTUBE_VIDEO_ID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
+
+
+def is_youtube_video_id(value: object) -> TypeGuard[str]:
+    """True for the 11-character ID that names one YouTube video.
+
+    The ID becomes part of file names, so everything downstream of the fetch
+    boundary relies on this shape.
+    """
+    return isinstance(value, str) and _YOUTUBE_VIDEO_ID_RE.fullmatch(value) is not None
 
 
 @dataclass(frozen=True)

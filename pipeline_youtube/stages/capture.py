@@ -1051,7 +1051,7 @@ def _render_body(outcomes: list[CaptureOutcome]) -> str:
             embeds.add(embed)
             blocks.append(f"{header}\n![[{embed}]]")
         else:
-            blocks.append(f"{header}\n<!-- capture failed: {outcome.error} -->")
+            blocks.append(f"{header}\n(capture failed: {outcome.error})")
     return validate_chapter_body("\n\n".join(blocks) + "\n", embeds)
 
 

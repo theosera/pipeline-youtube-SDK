@@ -325,13 +325,14 @@ def run_stage_scripts(
 def _render_chunks(video: VideoMeta, chunks: list[Chunk]) -> str:
     """Render chunks as markdown lines matching the dummy-data format.
 
-    Each line: `[MM:SS](<watch_url>&t=<sec>) <text>`
+    Each line: `[MM:SS](<watch_url>&t=<sec>) <text>`. One chunk is one line,
+    so its text is joined into one.
     """
     lines: list[str] = []
     base_url = video.watch_url
     for chunk in chunks:
         link = f"{base_url}&t={chunk.start_int}"
-        lines.append(f"[{chunk.mmss}]({link}) {chunk.text}")
+        lines.append(f"[{chunk.mmss}]({link}) {' '.join(chunk.text.split())}")
     return "\n".join(lines)
 
 
@@ -340,37 +341,17 @@ class ScriptBodyTooLargeError(ValueError):
 
 
 def _validate_script_body(body: str) -> str:
-    """Bound, then sanitize, the Stage 01 body before it reaches the vault.
+    """Bound, then validate, the Stage 01 body before it reaches the vault.
 
-    Stage 01 was the last writer reaching disk unvalidated. Its body is
-    ``_render_chunks`` output — caption cues authored by whoever uploaded the
-    video — concatenated with ``render_code_section`` output fetched from
-    GitHub/Gist, so `<script>`, `<% … %>` and `![[…]]` all arrive verbatim
-    from outside. ``frozenset()`` because this note legitimately embeds
-    nothing; every ``![[…]]`` is a dropped-embed comment.
+    The body is ``_render_chunks`` output (caption cues) followed by
+    ``render_code_section`` output (files fetched from GitHub/Gist).
+    ``frozenset()`` because this note embeds nothing.
 
-    Size is checked *before* validating, not after: the check exists to bound
-    what the sanitize loop is handed, so running it second would defeat it.
+    Size is checked first: the check bounds what the validator is handed.
 
-    Two things this deliberately does not do:
-
-    - No homoglyph fold. Stage 02/04/05 fold because they write LLM-generated
-      Japanese prose; this note is a verbatim transcript, and folding
-      Cyrillic/Greek into Latin would corrupt legitimate Russian or Greek
-      captions. A Cyrillic-obfuscated ``<sсript>`` therefore survives here —
-      inert, since Obsidian does not render it as a tag, and no downstream
-      stage folds this body (Stage 02 re-chunks the ``TranscriptResult``,
-      not this markdown).
-    - No code-fence exemption. ``validate_chapter_body`` is fence-blind, so
-      ``<script>`` inside a fetched snippet is stripped like any other. Kept
-      uniform with every other writer on purpose — a per-stage fence policy
-      would put two different rules in one validator.
-
-    What it does not cover is pinned in ``TestCurrentValidatorLimits``: the
-    validator strips five tag names and nothing else, and because it strips
-    rather than escapes, ``<im<script>g … onerror=…>`` splices down to a live
-    ``<img … onerror=…>``. Hardening that means rewriting the validator, which
-    is a different review perspective from wiring this stage into it.
+    No homoglyph fold here. Stage 02/04/05 fold because they write generated
+    Japanese prose; this note is a verbatim transcript, and folding
+    Cyrillic/Greek into Latin would corrupt Russian or Greek captions.
     """
     if len(body) > MAX_SCRIPT_BODY_CHARS:
         # No body text in the message: it is attacker-influenced and this
