@@ -143,7 +143,7 @@ class CaptureMapping:
 # first ``]`` dropped every mapping for those playlists, leaving Stage 04 with
 # an empty table. Same rule as ``services.confusables._WIKILINK_RE``.
 _CAPTURE_PAIR_RE = re.compile(
-    r"\[(\d{1,2}:\d{2})\s*[~〜～]\s*(\d{1,2}:\d{2})\][^\S\n]*\n"
+    r"\[(\d{1,3}:\d{2})\s*[~〜～]\s*(\d{1,3}:\d{2})\][^\S\n]*\n"
     r"[^\S\n]*!\[\[((?:[^\]\n]|\](?!\]))+)\]\]",
     re.MULTILINE,
 )

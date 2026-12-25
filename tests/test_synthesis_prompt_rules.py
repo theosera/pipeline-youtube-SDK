@@ -5,7 +5,7 @@ system prompts so future edits don't silently drop them. Real LLM
 behavior is out of scope — we only verify the instructions are *present*
 and unambiguous.
 
-P1: 核心要素 に出典必須化 (Leader)
+P1: 章の見出しは中身に合わせる・項目ごとの出典は書かない (Leader / Reviewer)
 P2: 矢印圧縮禁止 (Leader)
 P3: 章あたり最低 5 トピック (β)
 P4: MOC に概念別索引テーブル (Leader)
@@ -19,15 +19,27 @@ from __future__ import annotations
 from pipeline_youtube.synthesis.agents import (
     BETA_SYSTEM_PROMPT,
     LEADER_SYSTEM_PROMPT,
+    REVIEWER_SYSTEM_PROMPT,
 )
 
 
-class TestP1InlineCitations:
-    def test_core_elements_require_inline_citations(self):
-        """Leader prompt must force `(出典: [[...]])` on every 核心要素 item."""
-        assert "核心要素" in LEADER_SYSTEM_PROMPT
-        assert "各項目末尾" in LEADER_SYSTEM_PROMPT
-        assert "出典: [[<動画 note 名>#^MM-SS]]" in LEADER_SYSTEM_PROMPT
+class TestP1HeadingsAndSources:
+    def test_no_prompt_asks_for_links_into_video_notes(self):
+        """The code writes the video list and timelines; no note has such a target."""
+        for prompt in (LEADER_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT):
+            assert "MM-SS" not in prompt
+            assert "動画 note 名" not in prompt
+            assert "出典不足" not in prompt
+        assert "項目ごとの出典は書かない" in LEADER_SYSTEM_PROMPT
+        assert "## ソース動画一覧" not in LEADER_SYSTEM_PROMPT
+
+    def test_headings_follow_the_content(self):
+        for prompt in (LEADER_SYSTEM_PROMPT, REVIEWER_SYSTEM_PROMPT):
+            assert "どの章にも付けられる" in prompt
+            assert not any(
+                f"## {name}" in prompt for name in ("概念定義", "核心要素", "補足とまとめ")
+            )
+        assert "その章で扱う中身を表す言葉にする" in LEADER_SYSTEM_PROMPT
 
 
 class TestP2ArrowExpansion:

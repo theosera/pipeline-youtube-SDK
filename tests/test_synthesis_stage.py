@@ -9,9 +9,11 @@ from pathlib import Path
 import pytest
 
 from pipeline_youtube import config
+from pipeline_youtube.glossary import Glossary, GlossaryEntry
 from pipeline_youtube.playlist import VideoMeta
 from pipeline_youtube.providers.base import LLMResponse as ClaudeResponse
 from pipeline_youtube.services.cache import Cache
+from pipeline_youtube.stages.capture import parse_summary_ranges
 from pipeline_youtube.stages.synthesis import (
     run_stage_synthesis,
 )
@@ -495,3 +497,30 @@ class TestReflexionLoop:
         assert result.coverage.missing_topic_ids == ["t002"]
         # 4 calls were made (α, β-first, β-retry-garbage, Leader)
         assert len(result.agent_results) >= 3
+
+
+def test_moc_ends_with_the_video_list_and_timelines(vault, monkeypatch):
+    """Built by code from the 02 ranges, with the proper-noun fixes in the text only."""
+    _mock_all_agents(monkeypatch)
+    videos = [_video(i) for i in range(1, 4)]
+    first = videos[0]
+    result = run_stage_synthesis(
+        videos,
+        ["body"] * 3,
+        run_time=datetime(2026, 4, 16, 19, 32),
+        playlist_title="Test Playlist",
+        proper_noun_glossary=Glossary(
+            entries=(GlossaryEntry(canonical="Watch Party", aliases=("watch",)),)
+        ),
+        summary_ranges={
+            first.video_id: parse_summary_ranges("### [04:19 ~ 05:36] watch の使い方\n")
+        },
+        cache=_NO_CACHE,
+        vault_root=vault,
+    )
+    assert result.moc_path is not None
+    moc = result.moc_path.read_text(encoding="utf-8")
+    assert moc.index("## 章構成") < moc.index("## ソース動画一覧") < moc.index("## 動画の時間帯")
+    url = f"https://www.youtube.com/watch?v={first.video_id}"
+    assert moc.endswith(f"| [04:19]({url}&t=259)〜05:36 | Watch Party の使い方 |\n")
+    assert f"]({url}) | [[01_コンテキスト管理の基礎]]、[[02_Agent Teams 実装]] |" in moc
