@@ -180,6 +180,42 @@ def _find_reviewed_summary_md(
     return None
 
 
+def _iter_summary_notes(
+    video: VideoMeta,
+    playlist_title: str,
+    run_time: datetime,
+    *,
+    vault_root: Path,
+    folder_name: str | None = None,
+) -> Iterator[Path]:
+    """Yield the 02 notes of ``video``, those of this run first.
+
+    ``folder_name`` is the playlist folder this run resolved; without one, the
+    folder is named after the playlist or, as for a single video, after the
+    title the notes were created with. Other runs of the playlist follow. A
+    rerun into the same folder leaves ``title.md`` beside ``title-2.md``, so
+    the newest note of a folder comes first.
+    """
+    base = _unit_base_dir("summary", vault_root=vault_root)
+    if base is None:
+        return
+    names = (
+        [folder_name]
+        if folder_name
+        else [
+            format_playlist_folder_name(run_time, title)
+            for title in (playlist_title, video.playlist_title)
+        ]
+    )
+    folders = [base / name for name in names]
+    folders.extend(_unit_folder_candidates(base, playlist_title, run_time))
+    for folder in dict.fromkeys(folders):
+        notes = [md for md in folder.glob("*.md") if read_trusted_video_id(md) == video.video_id]
+        yield from sorted(
+            notes, key=lambda md: (md.stat().st_mtime_ns, len(md.stem), md.name), reverse=True
+        )
+
+
 def _find_existing_04_md(
     video_id: str, playlist_title: str, run_date: datetime, *, vault_root: Path
 ) -> Path | None:

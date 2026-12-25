@@ -7,7 +7,7 @@ Follows the local canonical idiom (``synthesis/scoring.py`` /
 Long-video invariant: all timestamps are **integer seconds** end to end;
 ``fmt_hms`` renders them as ``MM:SS`` / ``H:MM:SS`` for display only. No
 parser in this module reads clock strings back — that keeps hands-on mode
-free of the ``MM:SS ≤ 99:59`` regex limit in summary/capture/learning.
+free of the ``MM:SS`` regexes in summary/capture/learning.
 """
 
 from __future__ import annotations

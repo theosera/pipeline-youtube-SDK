@@ -15,12 +15,61 @@ import click
 from .cli_types import CliRequest, ResolvedInput, Runtime
 from .glossary import Glossary, correction_glossary, load_sheet
 from .playlist import VideoMeta
+from .resume import _find_reviewed_summary_md, _iter_summary_notes
+from .stages.capture import SummaryRange, parse_summary_ranges
 from .stages.synthesis import (
     SynthesisStageResult,
     log_synthesis_preflight,
     run_stage_synthesis,
 )
 from .synthesis.agents import compute_synthesis_timeouts
+
+
+def _load_summary_ranges(
+    videos: list[VideoMeta],
+    playlist_title: str,
+    run_time: datetime,
+    folder_override: str | None,
+    *,
+    reviewed_only: bool,
+    vault_root: Path,
+) -> dict[str, list[SummaryRange]]:
+    """Read the time ranges of each video's 02 note, keyed by video ID.
+
+    The first note that has any ranges counts, in the order of
+    ``_iter_summary_notes``; a reviewed run takes the reviewed note, as Stage 04
+    did. A video whose 02 note is missing or unreadable is left out: the
+    timeline is an addition to the MOC, never a reason to stop Stage 05.
+    """
+    ranges: dict[str, list[SummaryRange]] = {}
+    for video in videos:
+        try:
+            reviewed = (
+                _find_reviewed_summary_md(
+                    video.video_id, playlist_title, run_time, vault_root=vault_root
+                )
+                if reviewed_only
+                else None
+            )
+            notes = (
+                [reviewed]
+                if reviewed
+                else _iter_summary_notes(
+                    video,
+                    playlist_title,
+                    run_time,
+                    vault_root=vault_root,
+                    folder_name=folder_override,
+                )
+            )
+            for note in notes:
+                found = parse_summary_ranges(note.read_text(encoding="utf-8", errors="replace"))
+                if found:
+                    ranges[video.video_id] = found
+                    break
+        except OSError:
+            continue
+    return ranges
 
 
 def run_synthesis(
@@ -62,6 +111,14 @@ def run_synthesis(
         synthesis_timeout=runtime.synthesis_timeout,
         profile=runtime.synthesis_profile,
         proper_noun_glossary=proper_noun_glossary,
+        summary_ranges=_load_summary_ranges(
+            synthesis_videos,
+            resolved.playlist_title,
+            run_time,
+            folder_override,
+            reviewed_only=request.resume_reviewed,
+            vault_root=runtime.vault_root,
+        ),
         cache=runtime.cache,
         vault_root=runtime.vault_root,
     )

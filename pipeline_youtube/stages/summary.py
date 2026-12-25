@@ -196,7 +196,7 @@ _REQUIRED_H2 = ("## 全体サマリ", "## 要点タイムライン")
 # The capture stage parses `### [MM:SS ~ MM:SS] heading` lines. At
 # least one must be present for Stage 03 to extract any clip.
 _RANGE_HEADING_RE = re.compile(
-    r"^###\s*\[\s*\d{1,2}:\d{2}\s*[~〜～]\s*\d{1,2}:\d{2}\s*\]\s*.+$", re.MULTILINE
+    r"^###\s*\[\s*\d{1,3}:\d{2}\s*[~〜～]\s*\d{1,3}:\d{2}\s*\]\s*.+$", re.MULTILINE
 )
 
 # Max repair re-invocations when Stage 02 output fails structural

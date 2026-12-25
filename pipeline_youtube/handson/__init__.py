@@ -11,7 +11,7 @@ New architecture package for the transcript segment classification
 
 Package invariant (long-video safety): every LLM round-trip uses integer
 seconds; H:MM:SS strings are render-only (``schemas.fmt_hms``). No module
-in this package may parse clock-string timestamps — the legacy
-``[MM:SS ~ MM:SS]`` regexes cap at 99:59 and silently drop ranges beyond
-100 minutes, which long-form talks routinely exceed.
+in this package may parse clock-string timestamps: the
+``[MM:SS ~ MM:SS]`` regexes of the other stages read minutes and seconds
+only and silently drop an ``H:MM:SS`` range.
 """

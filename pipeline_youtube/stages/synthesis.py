@@ -31,7 +31,8 @@ Skipping rules
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -67,9 +68,11 @@ from ..synthesis.scoring import (
     SynthesisParseError,
     Topic,
 )
+from ..synthesis.timeline import build_video_sections
 
 if TYPE_CHECKING:
     from ..services.cache import Cache
+    from .capture import SummaryRange
 
 SYNTHESIS_BASE = "Permanent Note/08_YouTube学習/05_Synthesis"
 META_SUBDIR = "_meta"
@@ -297,6 +300,7 @@ def run_stage_synthesis(
     synthesis_timeout: int | None = None,
     profile: str | None = None,
     proper_noun_glossary: Glossary | None = None,
+    summary_ranges: Mapping[str, Sequence[SummaryRange]] | None = None,
     cache: Cache,
     vault_root: Path,
 ) -> SynthesisStageResult:
@@ -333,6 +337,9 @@ def run_stage_synthesis(
         per-playlist proper-noun sheet. When set, the final MOC + chapters
         are rewritten through it (variant → canonical) so the user's
         spelling fixes land in the Stage 05 output.
+    summary_ranges:
+        Time ranges of each video's 02 summary, keyed by video ID. They become
+        the ``時間帯 | 解説`` tables at the end of the MOC.
     cache:
         Injected by the caller and forwarded to every agent LLM call
         (α/β/Leader/Reviewer); a disabled ``Cache`` no-ops the LLM-output cache.
@@ -519,8 +526,14 @@ def run_stage_synthesis(
 
     # Apply the user's proper-noun corrections to the final output (after the
     # reviewer pass so a revision can't undo them).
+    ranges_by_video = dict(summary_ranges or {})
     if proper_noun_glossary is not None and proper_noun_glossary.entries:
-        leader_output = _apply_proper_nouns(leader_output, proper_noun_glossary)
+        glossary = proper_noun_glossary
+        leader_output = _apply_proper_nouns(leader_output, glossary)
+        ranges_by_video = {
+            video_id: [replace(r, heading=normalize_text(r.heading, glossary)) for r in ranges]
+            for video_id, ranges in ranges_by_video.items()
+        }
 
     if dry_run:
         return SynthesisStageResult(
@@ -544,11 +557,13 @@ def run_stage_synthesis(
         chapter_note_stem(chapter.chapter_index, chapter.label)
         for chapter in leader_output.chapters
     }
+    video_sections = build_video_sections(videos, leader_output.chapters, ranges_by_video)
+    leader_moc_body = _align_chapter_wikilink_targets(
+        leader_output.moc.body_markdown, leader_output.chapters
+    )
     aligned_moc = SynthesisMoc(
         title=leader_output.moc.title,
-        body_markdown=_align_chapter_wikilink_targets(
-            leader_output.moc.body_markdown, leader_output.chapters
-        ),
+        body_markdown=f"{leader_moc_body.rstrip()}\n\n{video_sections}",
     )
     aligned_chapters = [
         SynthesisChapterBody(

@@ -212,7 +212,7 @@ def sweep_stale_tmp(tmp_dir: Path, *, older_than_hours: float = 24.0) -> int:
 
 # Match '### [MM:SS ~ MM:SS] 見出し' — tolerates full-width ~ and ASCII ~.
 _RANGE_PATTERN = re.compile(
-    r"^###\s*\[\s*(\d{1,2}):(\d{2})\s*[~〜～]\s*(\d{1,2}):(\d{2})\s*\]\s*(.+?)\s*$",
+    r"^###\s*\[\s*(\d{1,3}):(\d{2})\s*[~〜～]\s*(\d{1,3}):(\d{2})\s*\]\s*(.+?)\s*$",
     re.MULTILINE,
 )
 
@@ -620,12 +620,12 @@ def capture_step_clips(
     """Extract one animated window clip per pre-built range (hands-on mode).
 
     The seam ``run_stage_capture`` cannot provide: it reads and regex-parses
-    the Stage 02 md (``[MM:SS ~ MM:SS]``, capped at 99:59), while hands-on
-    steps on a long talk need ranges past 100 minutes. Callers construct
-    ``SummaryRange`` objects directly (integer seconds, no clock-string
-    parsing) and this function reuses the existing machinery: format
-    resolution, cached/downloaded source video, the per-range extractor
-    dispatch, per-range failure isolation, and the cleanup discipline.
+    the Stage 02 md (``[MM:SS ~ MM:SS]``, minutes and seconds only), while
+    hands-on steps are planned in integer seconds. Callers construct
+    ``SummaryRange`` objects directly (no clock-string parsing) and this
+    function reuses the existing machinery: format resolution,
+    cached/downloaded source video, the per-range extractor dispatch, per-range
+    failure isolation, and the cleanup discipline.
 
     Differences from ``run_stage_capture`` (both deliberate):
 
