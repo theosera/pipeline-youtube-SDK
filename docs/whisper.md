@@ -18,6 +18,8 @@ Stage 01 の字幕が取れない動画（または `--local-media`）では Whi
   - `openai`: 常に openai-whisper（PyTorch/CPU）。
 - **`whisper_model`**: 論理名。`null` なら backend 既定（MLX→`large-v3-turbo` / openai→`small`）。
   MLX は `mlx-community/whisper-<name>` に解決（フル repo id も可）。
+- **音声の一時の置き場**: 1 回ごとに、システムの一時フォルダ（`TMPDIR`）の中に自分だけが読めるフォルダを作り、終わったら消す。
+  長い動画で空きが足りないときは `TMPDIR` を広い所に替える（プロジェクトの `tmp/` は選ばない）。
 
 ## インストール
 
