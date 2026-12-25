@@ -185,6 +185,7 @@ class TestPluginSyntaxReadsAsText:
             ("x `=y` z", "x `&#61;y` z"),
             ("`` = y ``", "`` &#61; y ``"),
             ("`\u3000= y`", "`\u3000&#61; y`"),
+            ("`\ufeff= y`", "`\ufeff&#61; y`"),
             ("`\n= y`", "`\n&#61; y`"),
             ("> `\n> = y`", "> `\n> &#61; y`"),
             ("```\n= y\n```", "```\n&#61; y\n```"),
@@ -194,6 +195,7 @@ class TestPluginSyntaxReadsAsText:
             ("```\n= y", "```\n&#61; y"),
             ("x\n\n    = y", "x\n\n    &#61; y"),
             ("-     = y", "-     &#61; y"),
+            ("1.     = y", "1.     &#61; y"),
         ],
     )
     def test_code_does_not_start_as_an_expression(self, body: str, expected: str):
@@ -244,6 +246,9 @@ class TestImagesAreLinks:
     def test_a_target_that_is_not_plain_is_named_in_text(self, target: str):
         out = validate_chapter_body(f"![[{target}]] y", {target})
         assert out.startswith("(dropped embed: ") and out.endswith(" y")
+
+    def test_repeated_marks_go_with_the_embed(self):
+        assert validate_chapter_body("!!![[x]]", frozenset()) == "(dropped embed: x)"
 
     @pytest.mark.parametrize("behind", ["(x)", "[x]", "![x](y)"])
     def test_an_embed_does_not_join_the_bracket_behind_it(self, behind: str):
@@ -403,6 +408,14 @@ _OUTSIDE_CODE = [
     ">a\n    ```\n    ><x>\n    ```",
     "`\n    ```\n    ```\n`<x>`",
     "[`<x>`\n    ```\n    ```\n    ```",
+    "a\n    > ~~~\n    > <x>\n    > ~~~",
+    "[x](y 'a) `') <x> `",
+]
+# Only spaces and tabs are blank, so an ideographic space leaves the code uncertain.
+_UNCERTAIN_CODE = [
+    "x\n\n  ```\n\u3000\n  <x>\n  ```",
+    "https://x/\u3000`<x>`",
+    "https://x/\u3000a`<x>`",
 ]
 _IN_CODE = [
     "`<x>`",
@@ -415,7 +428,7 @@ _IN_CODE = [
 
 
 class TestTextOutsideCodeIsText:
-    @pytest.mark.parametrize("body", _OUTSIDE_CODE)
+    @pytest.mark.parametrize("body", _OUTSIDE_CODE + _UNCERTAIN_CODE)
     def test_markup_there_is_escaped(self, body: str):
         assert "<x>" not in validate_chapter_body(body, frozenset())
 
@@ -432,7 +445,7 @@ class TestTextOutsideCodeIsText:
 class TestActiveTagsAreTextEverywhere:
     """Whatever a reader takes for code, a tag that loads or runs is text."""
 
-    @pytest.mark.parametrize("body", _OUTSIDE_CODE + _IN_CODE)
+    @pytest.mark.parametrize("body", _OUTSIDE_CODE + _UNCERTAIN_CODE + _IN_CODE)
     @pytest.mark.parametrize("name", ["script", "iframe", "object", "embed", "style", "Script"])
     @pytest.mark.parametrize("rest", ["", " y", "/", "\ty"])
     def test_in_every_layout(self, body: str, name: str, rest: str):
