@@ -538,7 +538,11 @@ def fetch_whisper(
 
     # Bounded in-process concurrency (default 1) instead of a cross-process
     # file lock: the pipeline is single-process with thread workers.
-    with _whisper_semaphore, tempfile.TemporaryDirectory(prefix="whisper_") as folder:
+    # A folder that cannot be removed must not cost the finished transcript.
+    with (
+        _whisper_semaphore,
+        tempfile.TemporaryDirectory(prefix="whisper_", ignore_cleanup_errors=True) as folder,
+    ):
         source_path = media_path or _download_audio(video_id, Path(folder))
         lang_hint = languages[0] if languages else None
         segments = _run_whisper(source_path, language=lang_hint)

@@ -6,6 +6,7 @@ download or model inference happens.
 
 from __future__ import annotations
 
+import os
 import stat
 import sys
 import tempfile
@@ -221,6 +222,18 @@ class TestAudioFolder:
         with pytest.raises(TranscriptNotAvailable, match="whisper_produced_no_segments"):
             fetch_whisper("x", ["ja"])
         assert list(tmp_path.iterdir()) == []
+
+    def test_the_transcript_is_kept_when_the_folder_cannot_be_removed(self, monkeypatch):
+        self._fetch(monkeypatch, [{"start": 0, "end": 1, "text": "ok"}])
+        unlink = os.unlink
+
+        def _refuse(path, *args, **kwargs):
+            if str(path).endswith("audio.mp3"):
+                raise PermissionError
+            unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "unlink", _refuse)
+        assert [s.text for s in fetch_whisper("x", ["ja"]).snippets] == ["ok"]
 
     def test_local_media_file_is_kept(self, monkeypatch, tmp_path):
         media = tmp_path / "x.mp4"
