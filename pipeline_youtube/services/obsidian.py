@@ -5,7 +5,7 @@ Ports the filename rules from Permanent Note/_Template/Template_Memo.md
 from user-created ones.
 
 Key rules from Template_Memo.md:
-  - Unsafe chars `\\ / : * ? " < > |` are replaced with a space
+  - Unsafe chars `\\ / : * ? " < > |` and backticks are replaced with a space
   - Whitespace is collapsed to a single space and stripped
   - Base name: "YYYY-MM-DD-HHmm <title>" or "YYYY-MM-DD HHmm" when empty
   - On collision, suffix -2, -3, ... is appended
@@ -19,11 +19,15 @@ from pathlib import Path
 
 from .confusables import strip_invisibles
 
-_FILENAME_UNSAFE_RE = re.compile(r'[\\/:*?"<>|]')
+# The backtick is not unsafe on disk; inside a note it would open inline code.
+_FILENAME_UNSAFE_RE = re.compile(r'[\\/:*?"<>|`]')
 _WHITESPACE_RE = re.compile(r"\s+")
 # Names end up inside ``![[…]]`` targets, where a doubled bracket is a delimiter.
 # A single one (``[LLM] Talk``) is kept: there the name is followed by ``/file``.
-_DOUBLED_BRACKET_RE = re.compile(r"([\[\]])\1+")
+# ``%%`` is a comment mark, and ``!`` belongs to a bracket only once.
+_DOUBLED_MARK_RE = re.compile(r"([\[\]%])\1+|(!)!+(?=\[)")
+# Kept apart, the two read as brackets of the title and not as a link.
+_LINK_JOINT_RE = re.compile(r"\](?=\()")
 # ``ensure_safe_path`` also checks the percent-decoded form of a path, so an
 # encoded separator gets the same treatment as a literal one.
 _ENCODED_SEPARATOR_RE = re.compile(r"%(?:2f|5c)", re.IGNORECASE)
@@ -46,7 +50,8 @@ def sanitize_title_for_filename(raw: str | None) -> str:
     cleaned, _ = strip_invisibles(raw)
     cleaned = _FILENAME_UNSAFE_RE.sub(" ", cleaned)
     cleaned = _ENCODED_SEPARATOR_RE.sub(" ", cleaned)
-    cleaned = _DOUBLED_BRACKET_RE.sub(r"\1", cleaned)
+    cleaned = _DOUBLED_MARK_RE.sub(r"\1\2", cleaned)
+    cleaned = _LINK_JOINT_RE.sub("] ", cleaned)
     cleaned = _WHITESPACE_RE.sub(" ", cleaned)
     return cleaned.strip()
 

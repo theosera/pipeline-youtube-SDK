@@ -153,7 +153,7 @@ def parse_capture_mapping(capture_body: str) -> list[CaptureMapping]:
     """Extract `[range, filename]` pairs from a capture md body.
 
     Returns an empty list if no pairs match (e.g. all captures failed
-    and only `<!-- capture failed -->` comments are present).
+    and only `(capture failed: …)` lines are present).
     """
     mappings: list[CaptureMapping] = []
     for m in _CAPTURE_PAIR_RE.finditer(capture_body):
@@ -211,8 +211,7 @@ def run_stage_learning(
     LearningOutputError
         If the generated body exceeds ``_MAX_OUTPUT_CHARS``.
     BodyValidationError
-        If active markup outlives the sanitize passes (from
-        ``validate_chapter_body``). Both abort the write.
+        If ``validate_chapter_body`` refuses the body. Both abort the write.
     """
     if not summary_md_path.exists():
         raise FileNotFoundError(f"summary md not found: {summary_md_path}")
@@ -320,10 +319,10 @@ def _validate_learning_output(body: str, allowed_assets: frozenset[str]) -> str:
     path (``stages.summary``, ``synthesis.chapter``, ``synthesis.moc``,
     ``handson.writer``) already routes through ``validate_chapter_body``.
 
-    The fold runs FIRST, before the strip. Folding afterwards would let a
-    Cyrillic-obfuscated ``<sсript>`` pass the strip untouched — it is not a tag
+    The fold runs FIRST, before the rewrite. Folding afterwards would let a
+    Cyrillic-obfuscated ``<sсript>`` pass the rewrite untouched — it is not a tag
     yet — and only then fold into a live ``<script>``. Folding up front means
-    the strip operates on canonical text. Same order and reason as
+    the rewrite operates on canonical text. Same order and reason as
     ``stages.summary._validate_summary_output``.
 
     Note this also fixes the allow-list further downstream: Stage 05 derives

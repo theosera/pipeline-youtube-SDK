@@ -382,7 +382,7 @@ class TestRunStageCapture:
         body = paths["capture"].read_text(encoding="utf-8")
         playlist_folder = paths["capture"].parent.name
         assert f"![[{playlist_folder}/pyt__h3decBW12Q_00.webp]]" in body
-        assert "<!-- capture failed:" in body
+        assert "\n(capture failed: " in body
 
     def test_same_folder_rerun_preserves_prior_captures(self, vault, monkeypatch):
         """Same-minute / --force-video rerun must not clobber prior WebPs.
@@ -668,9 +668,7 @@ class TestStagedCapture:
         assert result.success_count == 3
         names = sorted(p.name for p in _assets_dir(paths, vault).iterdir())
         assert names == [f"pyt__h3decBW12Q_{i:02d}.{ext}" for i in range(3)]
-        assert "<!-- capture failed: CaptureCheckError" in paths["capture"].read_text(
-            encoding="utf-8"
-        )
+        assert "(capture failed: CaptureCheckError" in paths["capture"].read_text(encoding="utf-8")
 
     def test_a_name_taken_after_the_check_is_skipped_not_replaced(self, vault, monkeypatch):
         """Another run takes pyt_{id}_00.webp between the free-name look and the

@@ -115,20 +115,20 @@ def _written(vault: Path, monkeypatch: pytest.MonkeyPatch, llm_body: str) -> str
 
 
 class TestActiveMarkupNeverReachesTheVault:
-    def test_templater_token_is_stripped(self, vault, monkeypatch):
+    def test_templater_token_is_text(self, vault, monkeypatch):
         content = _written(
             vault, monkeypatch, "## 概念: x\n<% tp.file.include('[[evil]]') %>\n- 要点"
         )
         assert "<%" not in content
-        assert "%>" not in content
+        assert "&lt;% tp.file.include" in content
 
-    def test_iframe_is_stripped(self, vault, monkeypatch):
+    def test_iframe_is_text(self, vault, monkeypatch):
         content = _written(
             vault, monkeypatch, "## 概念: x\n<iframe src='https://attacker.example/'></iframe>\n"
         )
         assert "<iframe" not in content
 
-    def test_script_is_stripped(self, vault, monkeypatch):
+    def test_script_is_text(self, vault, monkeypatch):
         content = _written(vault, monkeypatch, "## 概念: x\n<script>alert(1)</script>\n")
         assert "<script" not in content
 
@@ -198,11 +198,11 @@ class TestHomoglyphFoldRunsBeforeTheStrip:
         """The fold is a fixed confusables subset, not a similarity heuristic.
 
         Greek epsilon has no ASCII-Latin entry, so ``<iframε>`` folds to
-        nothing and is never a tag. Pinned so the homoglyph tests above are not
+        nothing and keeps its letters. Pinned so the homoglyph tests above are not
         misread as "any look-alike is normalised".
         """
         content = _written(vault, monkeypatch, "## 概念: x\n<iframε src='x'>\n")
-        assert "<iframε" in content
+        assert "&lt;iframε" in content
 
     def test_folding_does_not_rewrite_embed_targets(self, vault, monkeypatch):
         """The fold is deliberately link-target-blind (detect-only there).

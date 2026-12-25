@@ -69,8 +69,8 @@ def write_chapter(
     """Write a single chapter md and return the absolute path.
 
     Filename is `{NN}_{label}.md` under `playlist_dir`. Body passes
-    through `validate_chapter_body` to strip disallowed embeds, active
-    HTML, and Templater tokens. Pass `allowed_assets` (image filenames
+    through `validate_chapter_body`, so disallowed embeds, HTML, and
+    Templater tokens read as text. Pass `allowed_assets` (image filenames
     present in source 04 md) to permit their embeds.
 
     Homoglyphs are folded on both Leader-generated fields (label and body)
@@ -102,9 +102,9 @@ def write_chapter(
         },
     )
 
-    validated_body = validate_chapter_body(body, allowed_assets)
+    validated_body = validate_chapter_body(body.strip(), allowed_assets)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(fm + "\n" + validated_body.strip() + "\n", encoding="utf-8")
+    target.write_text(fm + "\n" + validated_body + "\n", encoding="utf-8")
     return target
 
 
