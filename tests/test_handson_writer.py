@@ -84,9 +84,9 @@ class TestWriteStepNote:
         text = path.read_text(encoding="utf-8")
         assert "Сlaude" not in text
 
-    def test_obfuscated_script_tag_folds_then_strips(self, handson_dir: Path):
+    def test_obfuscated_script_tag_folds_then_reads_as_text(self, handson_dir: Path):
         # Cyrillic-obfuscated <sсript> folds to <script>, which the body
-        # validator then strips — the fold-before-validate order matters.
+        # validator then makes text — the fold-before-validate order matters.
         body = StepBody(1, "実装", "## ゴール\n\nx\n\n## 手順\n\n1. y\n\n<sсript>alert(1)</sсript>")
         path = write_step_note(
             body, _step(), [], None, handson_dir, run_time=_RUN_TIME, video=_video()
@@ -264,6 +264,53 @@ class TestWriteMeta:
         assert json.loads(path.read_text(encoding="utf-8")) == meta
 
 
+class TestEveryBodyReadsAsText:
+    """The step note, the MOC and the summary go through the same validator."""
+
+    _BODY = "<x y=z> ![x](https://x/y) [x](x:y) <% z %>"
+    _TEXT = "&lt;x y=z> [x](https://x/y) [x]\\(x:y) &lt;% z %>"
+
+    def test_step_note(self, tmp_path):
+        path = write_step_note(
+            StepBody(1, "x", self._BODY),
+            _step(),
+            [],
+            None,
+            tmp_path,
+            run_time=_RUN_TIME,
+            video=_video(),
+        )
+        assert self._TEXT in path.read_text(encoding="utf-8")
+
+    def test_moc(self, tmp_path):
+        target = tmp_path / "00_MOC.md"
+        write_handson_moc(
+            HandsonMocOutput(title="x", moc_markdown=self._BODY, summary_markdown=""),
+            target,
+            run_time=_RUN_TIME,
+            video=_video(),
+            step_link_targets=set(),
+            has_insights=False,
+        )
+        assert self._TEXT in target.read_text(encoding="utf-8")
+
+    @pytest.mark.parametrize("quoted", [False, True])
+    def test_summary(self, tmp_path, quoted: bool):
+        target = tmp_path / "99.md"
+        insight = Insight("q001", SegmentLabel.QA, 3600, 3900, "", self._BODY)
+        write_qa_tips_summary(
+            HandsonMocOutput(
+                title="x", moc_markdown="", summary_markdown="x" if quoted else self._BODY
+            ),
+            [insight] if quoted else [],
+            {},
+            target,
+            run_time=_RUN_TIME,
+            video=_video(),
+        )
+        assert self._TEXT in target.read_text(encoding="utf-8")
+
+
 class TestAssembledBody:
     """The checks cover the finished note, not only the model's part of it."""
 
@@ -293,5 +340,5 @@ class TestAssembledBody:
     def test_markup_in_the_target_is_not_written(self, tmp_path):
         text = self._write(tmp_path, "2026-12-24-0900 <% a %>/clip.webp")
         body = text.split("---\n", 2)[2]
-        assert "<%" not in body and "%>" not in body
+        assert "<%" not in body and "![[" not in body
         assert "本文。" in body

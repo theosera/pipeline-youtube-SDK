@@ -408,12 +408,19 @@ def render_code_section(snippets: list[CodeSnippet]) -> str:
     for s in snippets:
         lines.append(f"### [{s.filename}]({s.source_url})")
         lines.append("")
+        fence = _markdown_fence_for(s.content)
         fence_lang = s.language or ""
-        lines.append(f"```{fence_lang}")
+        lines.append(f"{fence}{fence_lang}")
         lines.append(s.content.rstrip())
-        lines.append("```")
+        lines.append(fence)
         if s.truncated:
             lines.append("")
             lines.append(f"_(truncated to {MAX_BYTES_PER_FILE:,} bytes; see source for full file)_")
         lines.append("")
     return "\n".join(lines)
+
+
+def _markdown_fence_for(content: str) -> str:
+    """Return a backtick fence longer than any run in the snippet."""
+    longest = max((len(m.group(0)) for m in re.finditer(r"`+", content)), default=0)
+    return "`" * max(3, longest + 1)

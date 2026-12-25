@@ -49,7 +49,7 @@ def test_invisible_title_alerts_but_metadata_kept_raw(
     info = {
         "_type": "playlist",
         "title": "Clean Playlist",
-        "entries": [{"id": "vid123", "title": f"hello{ZWSP}{ZWSP}world"}],
+        "entries": [{"id": "vid12345678", "title": f"hello{ZWSP}{ZWSP}world"}],
     }
     _patch_ydl(monkeypatch, info)
     sink = tmp_path / "alerts.jsonl"
@@ -61,22 +61,22 @@ def test_invisible_title_alerts_but_metadata_kept_raw(
     assert videos[0].title == f"hello{ZWSP}{ZWSP}world"
     text = sink.read_text(encoding="utf-8")
     records = [json.loads(line) for line in text.splitlines()]
-    assert any(r["context"] == "playlist.fetch.title:vid123" for r in records)
+    assert any(r["context"] == "playlist.fetch.title:vid12345678" for r in records)
     assert any("invisible" in r["message"] for r in records)
     # no plaintext title fragment leaks into the log.
     assert "hello" not in text
 
 
 def test_mixed_script_title_alerts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    info = {"id": "solo1", "title": f"{CYR_A}pple review"}
+    info = {"id": "solo1234567", "title": f"{CYR_A}pple review"}
     _patch_ydl(monkeypatch, info)
     sink = tmp_path / "alerts.jsonl"
     configure_alert_sink(sink)
 
-    playlist_mod.fetch_metadata("https://www.youtube.com/watch?v=solo1")
+    playlist_mod.fetch_metadata("https://www.youtube.com/watch?v=solo1234567")
 
     records = [json.loads(line) for line in sink.read_text(encoding="utf-8").splitlines()]
-    hit = [r for r in records if r["context"] == "playlist.fetch.title:solo1"]
+    hit = [r for r in records if r["context"] == "playlist.fetch.title:solo1234567"]
     assert hit and "mixed-script token(s)" in hit[0]["message"]
 
 
@@ -84,7 +84,7 @@ def test_clean_metadata_produces_no_alert(tmp_path: Path, monkeypatch: pytest.Mo
     info = {
         "_type": "playlist",
         "title": "AI Engineering",
-        "entries": [{"id": "ok1", "title": "The AI System Most People Aren't Building"}],
+        "entries": [{"id": "ok123456789", "title": "The AI System Most People Aren't Building"}],
     }
     _patch_ydl(monkeypatch, info)
     sink = tmp_path / "alerts.jsonl"
@@ -92,5 +92,5 @@ def test_clean_metadata_produces_no_alert(tmp_path: Path, monkeypatch: pytest.Mo
 
     videos = playlist_mod.fetch_metadata(_VALID_URL)
 
-    assert videos[0].video_id == "ok1"
+    assert videos[0].video_id == "ok123456789"
     assert not sink.exists()  # no signal -> sink never written
