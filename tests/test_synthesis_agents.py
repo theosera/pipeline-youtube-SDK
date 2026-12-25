@@ -639,13 +639,22 @@ BATCH_OUT_2 = json.dumps(
 )
 
 
+def _reply_by_body(replies: dict[str, str]):
+    """Fake invoke that picks the reply by the body in the prompt.
+
+    Batches run in parallel, so the order in which their calls arrive is not fixed.
+    """
+
+    def fake_invoke(**kw):
+        (reply,) = [text for body, text in replies.items() if body in kw["prompt"]]
+        return _fake_response(reply)
+
+    return fake_invoke
+
+
 class TestCallAlphaBatched:
     def test_batches_and_merges(self, monkeypatch):
-        queue = [BATCH_OUT_1, BATCH_OUT_2]
-
-        def fake_invoke(**kw):
-            return _fake_response(queue.pop(0))
-
+        fake_invoke = _reply_by_body({"body1": BATCH_OUT_1, "body3": BATCH_OUT_2})
         monkeypatch.setattr(agents_mod, "invoke_claude", fake_invoke)
 
         videos = [_video(f"vid{i}", f"t{i}") for i in range(1, 5)]
@@ -681,11 +690,7 @@ class TestCallAlphaBatched:
         # Batch 1 returns valid α JSON; batch 2 returns garbage that
         # fails to parse. The function must return the topics from
         # batch 1 rather than aborting the whole stage.
-        queue = [BATCH_OUT_1, "not valid json"]
-
-        def fake_invoke(**kw):
-            return _fake_response(queue.pop(0))
-
+        fake_invoke = _reply_by_body({"body1": BATCH_OUT_1, "body3": "not valid json"})
         monkeypatch.setattr(agents_mod, "invoke_claude", fake_invoke)
 
         videos = [_video(f"vid{i}", f"t{i}") for i in range(1, 5)]
@@ -705,12 +710,7 @@ class TestCallAlphaBatched:
         assert merged[0].label == "shared"
 
     def test_all_batches_failing_raises(self, monkeypatch):
-        queue = ["bad 1", "bad 2"]
-
-        def fake_invoke(**kw):
-            return _fake_response(queue.pop(0))
-
-        monkeypatch.setattr(agents_mod, "invoke_claude", fake_invoke)
+        monkeypatch.setattr(agents_mod, "invoke_claude", lambda **kw: _fake_response("bad"))
 
         videos = [_video(f"vid{i}", f"t{i}") for i in range(1, 5)]
         bodies = [f"body{i}" for i in range(1, 5)]
