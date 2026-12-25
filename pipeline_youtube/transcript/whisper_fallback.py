@@ -4,6 +4,13 @@ Downloads the audio track via yt-dlp, runs openai-whisper, and returns
 a TranscriptResult with word-level timestamps. This is the last resort
 when YouTube provides neither official nor auto-generated captions.
 
+Audio folder
+------------
+Each download goes to a fresh folder of its own in the system temp directory
+(``tempfile``, readable by the current user only) that is removed when the
+transcription ends. The project's ``tmp/`` is the capture container's work
+folder, so nothing here reads or writes it.
+
 Bounded concurrency + model cache
 ----------------------------------
 Whisper is GPU/memory intensive. An in-process ``BoundedSemaphore``
@@ -55,11 +62,11 @@ own download-plus-verify path then handles that cleanly.
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import os
 import platform
 import re
+import tempfile
 import threading
 import warnings
 from pathlib import Path
@@ -72,9 +79,6 @@ from .base import (
     TranscriptSource,
     build_result,
 )
-
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-_TMP_DIR = _PROJECT_ROOT / "tmp"
 
 # Whisper is GPU/RAM-heavy, so concurrency is bounded by an in-process
 # semaphore (default 1) rather than a cross-process file lock — the
@@ -212,18 +216,14 @@ _SHA256_IN_MODEL_URL_RE = re.compile(r"/([0-9a-f]{64})/[^/]+\.pt$")
 _SHA256_CHUNK_BYTES = 1 << 20
 
 
-def _ensure_tmp() -> None:
-    _TMP_DIR.mkdir(parents=True, exist_ok=True)
-
-
-def _download_audio(video_id: str) -> Path:
+def _download_audio(video_id: str, folder: Path) -> Path:
     """Download audio-only track via yt-dlp as m4a/mp3.
 
-    Returns the path to the downloaded file inside tmp/.
+    Returns the path to the downloaded file inside ``folder``, which the caller
+    creates empty for this one download.
     Raises TranscriptNotAvailable on download failure.
     """
-    _ensure_tmp()
-    out_template = str(_TMP_DIR / f"whisper_{video_id}.%(ext)s")
+    out_template = str(folder / "audio.%(ext)s")
     url = f"https://www.youtube.com/watch?v={video_id}"
 
     try:
@@ -253,8 +253,7 @@ def _download_audio(video_id: str) -> Path:
         raise TranscriptNotAvailable(f"audio_download_failed: {e}") from e
 
     # Find the downloaded file (extension may vary)
-    candidates = sorted(_TMP_DIR.glob(f"whisper_{video_id}.*"))
-    candidates = [c for c in candidates if c.suffix != ".lock"]
+    candidates = sorted(folder.glob("audio.*"))
     if not candidates:
         raise TranscriptNotAvailable("audio_file_not_found_after_download")
     return candidates[0]
@@ -531,8 +530,6 @@ def fetch_whisper(
         except ImportError as e:
             raise TranscriptNotAvailable("whisper_not_installed") from e
 
-    _ensure_tmp()
-
     # Skip over-long audio before touching the bounded Whisper queue: a
     # multi-hour CPU transcription would block every other video behind it.
     # The probe hits YouTube, so it's skipped for a local --local-media file.
@@ -541,32 +538,25 @@ def fetch_whisper(
 
     # Bounded in-process concurrency (default 1) instead of a cross-process
     # file lock: the pipeline is single-process with thread workers.
-    with _whisper_semaphore:
-        downloaded: Path | None = None
-        try:
-            if media_path is not None:
-                source_path = media_path
-            else:
-                downloaded = _download_audio(video_id)
-                source_path = downloaded
-            lang_hint = languages[0] if languages else None
-            segments = _run_whisper(source_path, language=lang_hint)
-            snippets = _segments_to_snippets(segments)
+    # A folder that cannot be removed must not cost the finished transcript.
+    with (
+        _whisper_semaphore,
+        tempfile.TemporaryDirectory(prefix="whisper_", ignore_cleanup_errors=True) as folder,
+    ):
+        source_path = media_path or _download_audio(video_id, Path(folder))
+        lang_hint = languages[0] if languages else None
+        segments = _run_whisper(source_path, language=lang_hint)
+        snippets = _segments_to_snippets(segments)
 
-            if not snippets:
-                raise TranscriptNotAvailable("whisper_produced_no_segments")
+        if not snippets:
+            raise TranscriptNotAvailable("whisper_produced_no_segments")
 
-            return build_result(
-                video_id=video_id,
-                source=TranscriptSource.WHISPER,
-                language=lang_hint,
-                snippets=snippets,
-            )
-        finally:
-            # Only clean up a file we downloaded — never the user's local file.
-            if downloaded is not None:
-                with contextlib.suppress(OSError):
-                    downloaded.unlink(missing_ok=True)
+        return build_result(
+            video_id=video_id,
+            source=TranscriptSource.WHISPER,
+            language=lang_hint,
+            snippets=snippets,
+        )
 
 
 class _noop_lock:
