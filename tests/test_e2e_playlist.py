@@ -22,6 +22,7 @@ from click.testing import CliRunner
 
 from pipeline_youtube import input_resolver as ir_mod
 from pipeline_youtube import main as main_mod
+from pipeline_youtube import pipeline_runner as runner_mod
 from pipeline_youtube import provider_runtime as provider_runtime_mod
 from pipeline_youtube import video_processing as vp_mod
 from pipeline_youtube.playlist import VideoMeta
@@ -204,6 +205,7 @@ class TestE2EPlaylist:
             return _transcript_result(video.video_id)
 
         monkeypatch.setattr(vp_mod, "run_stage_scripts", fake_scripts)
+        monkeypatch.setattr(runner_mod, "warm_transcript_cache", lambda *a, **kw: 0)
 
         # Mock fetch_metadata (no network)
         monkeypatch.setattr(ir_mod, "fetch_metadata", lambda url: _videos())
@@ -273,6 +275,12 @@ class TestE2EPlaylist:
         see the user's media dir)."""
         monkeypatch.setattr(provider_runtime_mod, "configure_providers", lambda *a, **kw: None)
 
+        from pipeline_youtube.genres import Genre
+
+        monkeypatch.setattr(
+            ir_mod, "classify_playlist_genre", lambda *a, **kw: (Genre.OTHER, "stubbed")
+        )
+
         media_dir = vault / "media"
         media_dir.mkdir()
         (media_dir / "lesson [dQw4w9WgXcQ].mp4").write_bytes(b"\x00")
@@ -297,9 +305,11 @@ class TestE2EPlaylist:
         # the local-media × docker guard must not fire (same as --synthesis-only).
         result_resume = runner.invoke(main_mod.cli, [*base_args, "--resume-reviewed"])
         assert "docker capture backend" not in result_resume.output
+        assert "stubbed" in result_resume.output
 
         result_synth = runner.invoke(main_mod.cli, [*base_args, "--synthesis-only"])
         assert "docker capture backend" not in result_synth.output
+        assert "stubbed" in result_synth.output
 
     def test_stop_after_capture_skips_04_and_05(self, vault: Path, monkeypatch):
         def fake_scripts(
@@ -317,6 +327,7 @@ class TestE2EPlaylist:
             return _transcript_result(video.video_id)
 
         monkeypatch.setattr(vp_mod, "run_stage_scripts", fake_scripts)
+        monkeypatch.setattr(runner_mod, "warm_transcript_cache", lambda *a, **kw: 0)
         monkeypatch.setattr(ir_mod, "fetch_metadata", lambda url: _videos())
         monkeypatch.setattr(vp_mod, "run_stage_capture", lambda *a, **kw: _capture_success())
         monkeypatch.setattr(vp_mod, "prefetch_video_download", lambda video: None)
