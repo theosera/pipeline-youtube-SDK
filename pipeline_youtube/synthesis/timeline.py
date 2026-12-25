@@ -7,7 +7,8 @@ video at the start of a range that exists.
 
 Titles, headings and URLs are external text. They are escaped to stay inside
 their table cell or link text; ``write_moc`` then passes the whole body through
-``validate_chapter_body`` like any other text.
+``validate_chapter_body`` like any other text. A line which that check refuses is
+written without its external text, so no single video stops the stage.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from typing import TYPE_CHECKING
 
 from ..playlist import VideoMeta
 from ..sanitize import sanitize_untrusted_text
+from ..services.confusables import fold_markdown_mixed_script_confusables
+from .body_validator import BodyValidationError, validate_chapter_body
 from .chapter import chapter_note_stem
 from .scoring import SynthesisChapterBody
 
@@ -38,8 +41,20 @@ def _plain(text: str) -> str:
     return _SPECIAL_RE.sub(r"\\\1", " ".join(cleaned.split()))
 
 
-def _video_link(video: VideoMeta) -> str:
-    return f"[{_plain(video.title or '') or video.video_id}]({video.watch_url})"
+def _accepted(line: str, fallback: str) -> str:
+    """``line``, or ``fallback`` when ``write_moc`` would refuse to write it."""
+    try:
+        validate_chapter_body(fold_markdown_mixed_script_confusables(line), frozenset())
+    except BodyValidationError:
+        return fallback
+    return line
+
+
+def _video_line(video: VideoMeta, before: str, after: str = "") -> str:
+    """One line linking the video by its title, or by its ID when that is refused."""
+    by_id = f"{before}[{video.video_id}]({video.watch_url}){after}"
+    title = _plain(video.title or "")
+    return _accepted(f"{before}[{title}]({video.watch_url}){after}", by_id) if title else by_id
 
 
 def _source_videos_section(
@@ -52,7 +67,7 @@ def _source_videos_section(
             for chapter in chapters
             if video.video_id in chapter.source_video_ids
         ]
-        rows.append(f"| {_video_link(video)} | {'、'.join(links) or '—'} |")
+        rows.append(_video_line(video, "| ", f" | {'、'.join(links) or '—'} |"))
     return "\n".join(rows)
 
 
@@ -60,7 +75,8 @@ def _timeline_table(video: VideoMeta, ranges: Sequence[SummaryRange]) -> str:
     rows = ["| 時間帯 | 解説 |", "|---|---|"]
     for item in ranges:
         start = f"[{item.start_mmss}]({video.timestamp_url}&t={item.start_sec})"
-        rows.append(f"| {start}〜{item.end_mmss} | {_plain(item.heading)} |")
+        cell = f"| {start}〜{item.end_mmss} | "
+        rows.append(_accepted(f"{cell}{_plain(item.heading)} |", f"{cell}— |"))
     return "\n".join(rows)
 
 
@@ -76,7 +92,7 @@ def build_video_sections(
     """
     parts = [_source_videos_section(videos, chapters)]
     tables = [
-        f"### {_video_link(video)}\n\n{_timeline_table(video, ranges)}"
+        f"{_video_line(video, '### ')}\n\n{_timeline_table(video, ranges)}"
         for video in videos
         if (ranges := summary_ranges.get(video.video_id))
     ]

@@ -16,7 +16,8 @@ from pipeline_youtube.resume import LEARNING_BASE, UNIT_DIRS
 from pipeline_youtube.stages.capture import parse_summary_ranges
 from pipeline_youtube.stages.learning import parse_capture_mapping
 from pipeline_youtube.stages.summary import _RANGE_HEADING_RE
-from pipeline_youtube.synthesis.body_validator import validate_chapter_body
+from pipeline_youtube.synthesis import timeline as timeline_mod
+from pipeline_youtube.synthesis.body_validator import BodyValidationError, validate_chapter_body
 from pipeline_youtube.synthesis.scoring import SynthesisChapterBody
 from pipeline_youtube.synthesis.timeline import build_video_sections
 from pipeline_youtube.synthesis_runner import _load_summary_ranges
@@ -127,6 +128,45 @@ class TestSections:
             build_video_sections([_video(title="~~~dataview")], [], {}), set()
         )
         assert f"](https://www.youtube.com/watch?v={VID})" in body
+
+    @pytest.mark.parametrize("refused", ["TITLE", "HEADING"])
+    def test_refused_text_costs_only_its_own_lines(
+        self, monkeypatch: pytest.MonkeyPatch, refused: str
+    ) -> None:
+        def check(body: str, allowed: frozenset[str]) -> str:
+            if refused in body:
+                raise BodyValidationError("refused")
+            return validate_chapter_body(body, allowed)
+
+        monkeypatch.setattr(timeline_mod, "validate_chapter_body", check)
+        ranges = parse_summary_ranges("### [04:19 ~ 05:36] HEADING\n\n### [05:36 ~ 06:00] B\n")
+        sections = build_video_sections(
+            [_video(title="TITLE"), _video(OTHER, "C")], [_chapter(1, "基本", VID)], {VID: ranges}
+        )
+
+        watch = "https://www.youtube.com/watch?v="
+        name = VID if refused == "TITLE" else "TITLE"
+        heading = "—" if refused == "HEADING" else "HEADING"
+        assert refused not in sections
+        assert f"| [{name}]({watch}{VID}) | [[01_基本]] |" in sections
+        assert f"### [{name}]({watch}{VID})\n" in sections
+        assert f"| [04:19]({watch}{VID}&t=259)〜05:36 | {heading} |" in sections
+        assert f"| [05:36]({watch}{VID}&t=336)〜06:00 | B |" in sections
+        assert f"| [C]({watch}{OTHER}) | — |" in sections
+
+    def test_lines_are_checked_as_they_will_be_written(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        checked: list[str] = []
+
+        def check(body: str, allowed: frozenset[str]) -> str:
+            checked.append(body)
+            return body
+
+        monkeypatch.setattr(timeline_mod, "validate_chapter_body", check)
+        build_video_sections([_video(title="p\u0430ypal")], [], {})  # a Cyrillic "a"
+
+        assert checked and "[paypal]" in checked[0]
 
 
 class TestLongVideos:
