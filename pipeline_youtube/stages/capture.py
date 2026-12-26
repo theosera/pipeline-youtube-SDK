@@ -58,7 +58,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from ..path_safety import ensure_safe_path
 from ..playlist import VideoMeta
 from ..synthesis.body_validator import validate_chapter_body
-from .capture_backend import CaptureBackend, HostCaptureBackend
+from .capture_backend import CaptureBackend, CaptureBackendError, HostCaptureBackend
 from .capture_motion import find_still_frame
 
 if TYPE_CHECKING:
@@ -769,12 +769,12 @@ def _capture_image_name(video_id: str, idx: int, ext: str = "webp") -> str:
     return f"pyt_{video_id}_{idx:02d}.{ext}"
 
 
-def _check_capture(dir_fd: int, name: str, ext: str) -> tuple[int, int]:
+def _check_capture(dir_fd: int | None, name: str, ext: str) -> tuple[int, int]:
     """Raise ``CaptureCheckError`` unless ``name`` in ``dir_fd`` looks like a whole image.
 
     Returns the checked file's ``(st_dev, st_ino)``, which the publish compares.
     Structural checks only, read through one descriptor opened relative to the
-    staging directory's, without following a link and without blocking on a
+    staging directory's (``None``: ``name`` is a whole path), without following a link and without blocking on a
     FIFO: a regular file with one link (a file linked in from elsewhere is not
     one ffmpeg wrote), not empty, the format's signature, and the format's own
     end — a WebP's RIFF size must equal the file size, and a GIF must end with
@@ -904,7 +904,9 @@ def _extract_image(
 ) -> None:
     """Make one range's image: a still when nothing moves in it, else a clip.
 
-    A still that ffmpeg cannot make falls back to the clip.
+    A still that ffmpeg cannot make, or not whole, falls back to the clip. A
+    timeout does not: a container outlives its client, and would go on writing
+    the still to ``output_path`` under the clip.
     """
     frame = find_still_frame(
         video_path,
@@ -925,10 +927,12 @@ def _extract_image(
         backend=backend,
     )
     if frame is not None:
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
+        with contextlib.suppress(
+            OSError, subprocess.CalledProcessError, CaptureBackendError, CaptureCheckError
+        ):
             extract(frame=frame)
-            if output_path.stat().st_size > 0:
-                return
+            _check_capture(None, str(output_path), output_path.suffix.removeprefix("."))
+            return
     extract()
 
 

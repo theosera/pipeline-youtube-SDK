@@ -268,15 +268,18 @@ class TestStagesChoose:
         ]
 
 
-@pytest.mark.parametrize("broken", ["error", "empty"])
+@pytest.mark.parametrize("broken", ["error", "backend", "empty", "cut off"])
 def test_a_still_that_cannot_be_made_becomes_a_clip(tmp_path: Path, broken: str) -> None:
     class NoStill(_Backend):
         def ffmpeg(self, args: list[str], *, timeout: int) -> None:
             super().ffmpeg(args, timeout=timeout)
             if "select=" in args[args.index("-vf") + 1]:
-                Path(args[-1]).write_bytes(b"")
+                whole = Path(args[-1]).read_bytes()
+                Path(args[-1]).write_bytes(whole[:-1] if broken == "cut off" else b"")
                 if broken == "error":
                     raise subprocess.CalledProcessError(1, ["ffmpeg"])
+                if broken == "backend":
+                    raise CaptureBackendError("not ready")
 
     backend = NoStill([A] * 18)
     image = tmp_path / "000.webp"
@@ -284,6 +287,20 @@ def test_a_still_that_cannot_be_made_becomes_a_clip(tmp_path: Path, broken: str)
 
     assert [args[args.index("-vf") + 1] for args in backend.images] == [STILL_FILTER, CLIP_FILTER]
     assert image.stat().st_size > 0
+
+
+def test_a_still_that_times_out_is_not_followed_by_a_clip(tmp_path: Path) -> None:
+    class SlowStill(_Backend):
+        def ffmpeg(self, args: list[str], *, timeout: int) -> None:
+            super().ffmpeg(args, timeout=timeout)
+            if "select=" in args[args.index("-vf") + 1]:
+                raise subprocess.TimeoutExpired(["ffmpeg"], timeout)
+
+    backend = SlowStill([A] * 18)
+    with pytest.raises(subprocess.TimeoutExpired):
+        _make(tmp_path / "v.mp4", tmp_path / "000.webp", "direct", backend)
+
+    assert [args[args.index("-vf") + 1] for args in backend.images] == [STILL_FILTER]
 
 
 def _make(video: Path, image: Path, strategy: str, backend: object, start: float = 1.0) -> None:
