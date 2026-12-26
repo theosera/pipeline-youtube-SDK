@@ -1,10 +1,11 @@
-"""Stage 03: animated capture at stage-02 theme-range centers.
+"""Stage 03: one image at the center of each stage-02 theme range.
 
 Flow:
     1. Parse `[MM:SS ~ MM:SS]` headings from stage 02's 02_Summary md
     2. Download the video via yt-dlp to pipeline-youtube/tmp/ (480p mp4)
-    3. For each range, run ffmpeg to extract an animated clip centered
-       on `(start + end) / 2`, duration = `window_seconds`, fps = 5
+    3. For each range, run ffmpeg on a window centered on
+       `(start + end) / 2`, duration = `window_seconds`, fps = 5: an
+       animated clip, or one still frame when nothing moves in it
     4. Save files into a per-playlist subfolder of
        `Permanent Note/_assets/2026/pipeline-youtube/` as
        `pyt_{video_id}_{idx}.{ext}` — a naming scheme Obsidian's
@@ -50,13 +51,15 @@ import tempfile
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..path_safety import ensure_safe_path
 from ..playlist import VideoMeta
 from ..synthesis.body_validator import validate_chapter_body
-from .capture_backend import CaptureBackend, HostCaptureBackend
+from .capture_backend import CaptureBackend, CaptureBackendError, HostCaptureBackend
+from .capture_motion import find_still_frame
 
 if TYPE_CHECKING:
     from ..services.cache import Cache
@@ -362,7 +365,9 @@ def run_stage_capture(
     cache: Cache,
     vault_root: Path,
 ) -> CaptureResult:
-    """Download the video, extract animated frames, update the 03 md.
+    """Download the video, extract one image per range, update the 03 md.
+
+    A range in which nothing moves becomes a still, any other a short clip.
 
     Image files are named `pyt_{video_id}_{idx}.{ext}` (`-2`, `-3` ... before
     the extension when a same-folder rerun already holds that name) and placed in
@@ -538,7 +543,8 @@ def run_stage_capture(
             # gives ffmpeg an empty output, which the check below fails.
             start = max(0.0, rng.center_sec - window_seconds / 2.0)
             try:
-                extractor(
+                _extract_image(
+                    extractor,
                     tmp_video_path,
                     staged_path,
                     start_sec=start,
@@ -617,7 +623,7 @@ def capture_step_clips(
     cache: Cache,
     vault_root: Path,
 ) -> CaptureResult:
-    """Extract one animated window clip per pre-built range (hands-on mode).
+    """Extract one image per pre-built range (hands-on mode): a still or a clip.
 
     The seam ``run_stage_capture`` cannot provide: it reads and regex-parses
     the Stage 02 md (``[MM:SS ~ MM:SS]``, minutes and seconds only), while
@@ -694,7 +700,8 @@ def capture_step_clips(
             image_path = assets_dir / _handson_image_name(video.video_id, idx, ext)
             start = max(0.0, rng.center_sec - window_seconds / 2.0)
             try:
-                extractor(
+                _extract_image(
+                    extractor,
                     tmp_video_path,
                     image_path,
                     start_sec=start,
@@ -762,12 +769,12 @@ def _capture_image_name(video_id: str, idx: int, ext: str = "webp") -> str:
     return f"pyt_{video_id}_{idx:02d}.{ext}"
 
 
-def _check_capture(dir_fd: int, name: str, ext: str) -> tuple[int, int]:
+def _check_capture(dir_fd: int | None, name: str, ext: str) -> tuple[int, int]:
     """Raise ``CaptureCheckError`` unless ``name`` in ``dir_fd`` looks like a whole image.
 
     Returns the checked file's ``(st_dev, st_ino)``, which the publish compares.
     Structural checks only, read through one descriptor opened relative to the
-    staging directory's, without following a link and without blocking on a
+    staging directory's (``None``: ``name`` is a whole path), without following a link and without blocking on a
     FIFO: a regular file with one link (a file linked in from elsewhere is not
     one ffmpeg wrote), not empty, the format's signature, and the format's own
     end — a WebP's RIFF size must equal the file size, and a GIF must end with
@@ -884,7 +891,8 @@ def _dispatch_extractor(strategy: ExtractStrategy) -> ExtractorFn:
     raise ValueError(f"unknown strategy: {strategy}")
 
 
-def _extract_webp_direct(
+def _extract_image(
+    extractor: ExtractorFn,
     video_path: Path,
     output_path: Path,
     *,
@@ -894,10 +902,63 @@ def _extract_webp_direct(
     scale_height: int,
     backend: CaptureBackend,
 ) -> None:
-    """Strategy 1: ffmpeg with -c:v libwebp (1-pass, requires libwebp encoder).
+    """Make one range's image: a still when nothing moves in it, else a clip.
+
+    A still that ffmpeg cannot make, or not whole, falls back to the clip. A
+    timeout does not: a container outlives its client, and would go on writing
+    the still to ``output_path`` under the clip.
+    """
+    _assert_not_flaglike(video_path)
+    _assert_not_flaglike(output_path)
+    frame = find_still_frame(
+        video_path,
+        output_path,
+        start_sec=start_sec,
+        duration=duration,
+        fps=fps,
+        backend=backend,
+    )
+    extract = partial(
+        extractor,
+        video_path,
+        output_path,
+        start_sec=start_sec,
+        duration=duration,
+        fps=fps,
+        scale_height=scale_height,
+        backend=backend,
+    )
+    if frame is not None:
+        with contextlib.suppress(
+            OSError, subprocess.CalledProcessError, CaptureBackendError, CaptureCheckError
+        ):
+            extract(frame=frame)
+            _check_capture(None, str(output_path), output_path.suffix.removeprefix("."))
+            return
+    extract()
+
+
+def _video_filter(fps: int, scale_height: int, frame: int | None) -> str:
+    """The clip's frames, or only number ``frame`` of them.
 
     `scale=-2:H` preserves aspect ratio and ensures even width.
     """
+    only = "" if frame is None else f"select=eq(n\\,{frame}),"
+    return f"fps={fps},{only}scale=-2:{scale_height}:flags=lanczos"
+
+
+def _extract_webp_direct(
+    video_path: Path,
+    output_path: Path,
+    *,
+    start_sec: float,
+    duration: float,
+    fps: int,
+    scale_height: int,
+    backend: CaptureBackend,
+    frame: int | None = None,
+) -> None:
+    """Strategy 1: ffmpeg with -c:v libwebp (1-pass, requires libwebp encoder)."""
     _assert_not_flaglike(video_path)
     _assert_not_flaglike(output_path)
     args = [
@@ -908,7 +969,7 @@ def _extract_webp_direct(
         "-i",
         str(video_path),
         "-vf",
-        f"fps={fps},scale=-2:{scale_height}:flags=lanczos",
+        _video_filter(fps, scale_height, frame),
         "-c:v",
         "libwebp",
         "-loop",
@@ -929,6 +990,7 @@ def _extract_webp_via_gif2webp(
     fps: int,
     scale_height: int,
     backend: CaptureBackend,
+    frame: int | None = None,
 ) -> None:
     """Strategy 2: ffmpeg 2-pass GIF then gif2webp conversion.
 
@@ -947,6 +1009,7 @@ def _extract_webp_via_gif2webp(
             fps=fps,
             scale_height=scale_height,
             backend=backend,
+            frame=frame,
         )
         # Step B: gif2webp converts animated GIF -> animated WebP
         #   -q 75: quality (lossy) — good balance for UI/code captures
@@ -978,6 +1041,7 @@ def _extract_gif(
     fps: int,
     scale_height: int,
     backend: CaptureBackend,
+    frame: int | None = None,
 ) -> None:
     """Extract an animated GIF via 2-pass palette (palettegen + paletteuse).
 
@@ -985,7 +1049,7 @@ def _extract_gif(
     since GIF is limited to 256 colors and needs a curated palette.
     Always available on any ffmpeg build (no external dependencies).
     """
-    vf = f"fps={fps},scale=-2:{scale_height}:flags=lanczos"
+    vf = _video_filter(fps, scale_height, frame)
 
     _assert_not_flaglike(video_path)
     _assert_not_flaglike(output_path)

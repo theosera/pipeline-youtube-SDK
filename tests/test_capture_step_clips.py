@@ -22,6 +22,15 @@ from pipeline_youtube.stages.capture import (
 _NO_CACHE = Cache(None, enabled=False)
 
 
+@pytest.fixture(autouse=True)
+def _every_range_moves(monkeypatch):
+    """These tests watch the calls that make an image; the measurement before
+    them has its own tests in test_capture_motion.py."""
+    monkeypatch.setattr(
+        "pipeline_youtube.stages.capture.find_still_frame", lambda *_args, **_kwargs: None
+    )
+
+
 def _video() -> VideoMeta:
     return VideoMeta(
         video_id="vid001",
