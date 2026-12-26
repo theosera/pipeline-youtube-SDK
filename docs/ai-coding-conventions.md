@@ -27,7 +27,7 @@ AIへのフィードバックは構造指示型を優先: テスト失敗(事後
 
 ```python
 from typing import NewType, Optional
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import BaseModel, Field
 
 # branded_type : ドメイン概念を専用型に（誤送防止）
 UserId = NewType("UserId", str)
@@ -35,7 +35,7 @@ UserId = NewType("UserId", str)
 # schema_first : スキーマを真実の源に。コード内で再定義しない
 class User(BaseModel):
     id: str = Field(..., description="UUID")
-    email: EmailStr
+    name: str = Field(..., min_length=1)
 
 # union_error : エラーケースを型で明示
 class Result(BaseModel):
