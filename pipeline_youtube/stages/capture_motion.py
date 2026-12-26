@@ -98,7 +98,8 @@ def find_still_frame(
     """Frame number (at ``fps``, from ``start_sec``) to keep, or None to animate.
 
     The probe is written beside ``output_path``, where the backend can write,
-    and removed again.
+    and removed again. A container that outlives a timeout still writes only to
+    the probe, so the clip may follow.
     """
     probe = output_path.with_suffix(".probe.raw")
     args = [

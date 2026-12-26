@@ -289,6 +289,15 @@ def test_a_still_that_cannot_be_made_becomes_a_clip(tmp_path: Path, broken: str)
     assert image.stat().st_size > 0
 
 
+@pytest.mark.parametrize(("video", "image"), [("-v.mp4", "0.webp"), ("v.mp4", "-0.webp")])
+def test_a_path_that_looks_like_an_option_reaches_no_ffmpeg(video: str, image: str) -> None:
+    backend = _Backend([A] * 18)
+    with pytest.raises(ValueError):
+        _make(Path(video), Path(image), "direct", backend)
+
+    assert backend.probes == backend.images == []
+
+
 def test_a_still_that_times_out_is_not_followed_by_a_clip(tmp_path: Path) -> None:
     class SlowStill(_Backend):
         def ffmpeg(self, args: list[str], *, timeout: int) -> None:

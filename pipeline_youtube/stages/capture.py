@@ -908,6 +908,8 @@ def _extract_image(
     timeout does not: a container outlives its client, and would go on writing
     the still to ``output_path`` under the clip.
     """
+    _assert_not_flaglike(video_path)
+    _assert_not_flaglike(output_path)
     frame = find_still_frame(
         video_path,
         output_path,
