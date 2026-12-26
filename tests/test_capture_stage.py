@@ -53,6 +53,15 @@ AI の能力を最大限引き出す環境整備。
 """
 
 
+@pytest.fixture(autouse=True)
+def _every_range_moves(monkeypatch):
+    """These tests watch the calls that make an image; the measurement before
+    them has its own tests in test_capture_motion.py."""
+    monkeypatch.setattr(
+        "pipeline_youtube.stages.capture.find_still_frame", lambda *_args, **_kwargs: None
+    )
+
+
 class TestParseSummaryRanges:
     def test_parses_all_h3_ranges(self):
         ranges = parse_summary_ranges(SAMPLE_SUMMARY)

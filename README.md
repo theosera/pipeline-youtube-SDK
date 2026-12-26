@@ -244,7 +244,7 @@ CLI オプションは元リポジトリと同一です。詳細は [docs/cli.md
 1. **Stage 00.5 Router**: プレイリストのジャンル分類 (coding/humanities/business/...)
 2. **Stage 01 Scripts**: タイムスタンプ付き文字起こし (YouTube字幕 → 自動生成 → Whisper フォールバック)
 3. **Stage 02 Summary**: 意味単位タイムスタンプ範囲付き要約
-4. **Stage 03 Capture**: 要点タイムスタンプの動画フレーム抽出 (WebP アニメーション)
+4. **Stage 03 Capture**: 要点タイムスタンプの動画フレーム抽出 (WebP。動きの無い場面は静止画、動きの在る場面だけアニメーション)
 5. **Stage 04 Learning**: 上記を「時系列→キャプチャ→要点」3点セットでテーマ単位に再構成
 6. **Stage 05 Synthesis**: Agent Teams (α→β→Leader) で全動画を横断統合
 

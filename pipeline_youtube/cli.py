@@ -172,7 +172,7 @@ from .stages.synthesis import MIN_PLAYLIST_SIZE
     "--capture-format",
     type=click.Choice(["auto", "webp", "gif"]),
     default="auto",
-    help="Animated capture output format. Default auto picks WebP when possible.",
+    help="Capture output format. Default auto picks WebP when possible.",
 )
 @click.option(
     "--model",

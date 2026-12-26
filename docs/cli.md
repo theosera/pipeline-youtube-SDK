@@ -48,7 +48,7 @@ Options:
   --force-video TEXT              Force reprocess specific video IDs even if
                                   checkpoint shows complete. Repeatable.
   --capture-format [auto|webp|gif]
-                                  Animated capture output format. Default auto
+                                  Capture output format. Default auto
                                   picks WebP when possible.
   --model TEXT                    Claude model alias for stages 02/04/05
                                   (sonnet, haiku, opus, or full ID).
@@ -105,6 +105,7 @@ content-addressed な永続キャッシュ (`pipeline_youtube/cache.py`) をリ�
   - `auto`: ffmpeg に libwebp があれば `direct` WebP、なければ `gif2webp` 経由 WebP、両方無ければ native GIF にフォールバック。
   - `webp`: WebP を強制。エンコーダが無ければ `format_unavailable` で 03 は失敗。
   - `gif`: 2-pass palette の GIF を必ず出力。
+  - どの形式でも、窓の中で絵の変化が 2 回以下の場面 (止まったスライド、字幕が出るだけ、スライドが 1 回替わるだけ) は、いちばん長く映っている絵の静止画 1 コマになる。3 回以上なら今までどおり動く画像。
 
 ### AI モデル
 
