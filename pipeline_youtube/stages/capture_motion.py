@@ -27,12 +27,12 @@ _MAX_FRAMES = 200
 
 # A frame differs when, in one of its 16x9 cells, more than _CELL_PIXELS pixels
 # moved by more than _PIXEL_DELTA of 255 levels. Measured on 480p video: at most
-# 1 such pixel in a still slide, and 8 leaves the pointer of a 1080p screen
-# recording, a few pixels wide here, well above the line. An average over the
-# whole frame would miss it.
+# 1 such pixel in a still slide, and 4 keeps the pointer of a 4K screen
+# recording, about 2x3 pixels here, above the line unless it hardly stands out
+# (black on mid-gray). An average over the whole frame would miss it.
 _CELL = 40
 _PIXEL_DELTA = 24
-_CELL_PIXELS = 8
+_CELL_PIXELS = 4
 
 # Measured over 18 frames: 0 changes for a still slide, 1 for a caption or a cut,
 # 11 or more for slow typing, a moving pointer, scrolling and film.

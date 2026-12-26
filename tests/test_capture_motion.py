@@ -68,7 +68,7 @@ class TestStillFrameIndex:
         noisy = [bytes(200 + (i * 7 + n) % 24 for i in range(W * H)) for n in range(4)]
         assert still_frame_index(noisy) == 1
 
-    @pytest.mark.parametrize(("pixels", "index"), [(8, 8), (9, None)])
+    @pytest.mark.parametrize(("pixels", "index"), [(4, 8), (5, None)])
     def test_a_few_pixels_are_no_change(self, pixels: int, index: int | None) -> None:
         """Each frame has its own ``pixels`` dark ones, all inside one cell."""
         frames = [_frame()] + [_frame(box=(40, 40 + n, pixels, 1)) for n in range(17)]
@@ -76,9 +76,9 @@ class TestStillFrameIndex:
         frames[2::2] = [_frame()] * 8
         assert still_frame_index(frames) == index
 
-    def test_the_pointer_of_a_1080p_screen_is_motion(self) -> None:
-        """It is 12x19 there, so about 4x6 in the probe."""
-        frames = [_frame(box=(40 + 4 * n, 60, 4, 6)) for n in range(6)]
+    def test_the_pointer_of_a_4k_screen_is_motion(self) -> None:
+        """It is 12x19 there, so about 2x3 in the probe."""
+        frames = [_frame(box=(40 + 4 * n, 60, 2, 3)) for n in range(6)]
         assert still_frame_index(frames) is None
 
     def test_a_window_too_short_to_count_is_motion_when_it_changes(self) -> None:
