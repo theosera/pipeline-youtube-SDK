@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -12,11 +13,13 @@ from pipeline_youtube.pipeline import LEARNING_BASE, UNIT_DIRS, NoteReservations
 from pipeline_youtube.playlist import VideoMeta
 from pipeline_youtube.providers.base import LLMResponse
 from pipeline_youtube.resume import (
+    _collect_existing_learning_bodies,
     _filter_to_reviewed,
     _find_existing_04_md,
     _find_reviewed_summary_md,
     _find_summary_md,
     _find_unit_md,
+    _load_existing_04_body,
     _unit_folder_candidates,
 )
 from pipeline_youtube.services.cache import Cache
@@ -188,6 +191,47 @@ def _write_learning(path: Path, video_id: str) -> None:
         f'video_id: "{video_id}"\n---\n\nlearning body\n',
         encoding="utf-8",
     )
+
+
+@pytest.mark.parametrize(
+    ("ages", "newest"),
+    [
+        ({"Talk.md": 0, "Talk-2.md": 100}, "Talk-2.md"),
+        ({"Talk.md": 100, "Talk-2.md": 0}, "Talk.md"),
+        ({"Talk.md": 0, "Talk-2.md": 0, "Talk-10.md": 0}, "Talk-10.md"),
+    ],
+)
+class TestTwo04NotesOfOneVideo:
+    """A rerun into the same folder leaves both; the newest one is the video's."""
+
+    def _notes(self, vault: Path, ages: dict[str, int]) -> Path:
+        folder = vault / LEARNING_BASE / UNIT_DIRS["learning"] / "2026-04-18-0800 testlist"
+        for name, age in ages.items():
+            _write_learning(folder / name, _VID_A)
+            note = folder / name
+            note.write_text(note.read_text(encoding="utf-8") + name, encoding="utf-8")
+            os.utime(note, (1_700_000_000 + age, 1_700_000_000 + age))
+        return folder
+
+    def test_checkpoint_skip(self, tmp_path: Path, ages: dict[str, int], newest: str) -> None:
+        folder = self._notes(tmp_path, ages)
+        when = datetime(2026, 4, 18, 12, 0)
+
+        found = _find_existing_04_md(_VID_A, "testlist", when, vault_root=tmp_path)
+        body = _load_existing_04_body(_VID_A, "testlist", when, vault_root=tmp_path)
+
+        assert found == folder / newest
+        assert body is not None and body.endswith(newest)
+
+    def test_synthesis_only(self, tmp_path: Path, ages: dict[str, int], newest: str) -> None:
+        self._notes(tmp_path, ages)
+
+        videos, bodies, _ = _collect_existing_learning_bodies(
+            [_vid(_VID_A)], "testlist", datetime(2026, 4, 18, 8, 0), vault_root=tmp_path
+        )
+
+        assert [v.video_id for v in videos] == [_VID_A]
+        assert [b.rsplit("\n", 1)[-1] for b in bodies] == [newest]
 
 
 class TestResumeReviewedProcessing:

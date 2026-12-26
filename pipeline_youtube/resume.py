@@ -180,6 +180,20 @@ def _find_reviewed_summary_md(
     return None
 
 
+def _freshness(note: Path) -> tuple[int, int, str]:
+    """Sort key that puts the newest note for one video last.
+
+    A rerun into the same folder leaves ``title.md`` beside ``title-2.md``, and
+    by name the stale one sorts last (``'-' < '.'``). The longer name decides
+    only between notes written at the same time.
+    """
+    try:
+        mtime_ns = note.stat().st_mtime_ns
+    except OSError:
+        mtime_ns = -1
+    return (mtime_ns, len(note.stem), note.name)
+
+
 def _iter_summary_notes(
     video: VideoMeta,
     playlist_title: str,
@@ -192,9 +206,8 @@ def _iter_summary_notes(
 
     ``folder_name`` is the playlist folder this run resolved; without one, the
     folder is named after the playlist or, as for a single video, after the
-    title the notes were created with. Other runs of the playlist follow. A
-    rerun into the same folder leaves ``title.md`` beside ``title-2.md``, so
-    the newest note of a folder comes first.
+    title the notes were created with. Other runs of the playlist follow. The
+    newest note of a folder comes first.
     """
     base = _unit_base_dir("summary", vault_root=vault_root)
     if base is None:
@@ -211,24 +224,20 @@ def _iter_summary_notes(
     folders.extend(_unit_folder_candidates(base, playlist_title, run_time))
     for folder in dict.fromkeys(folders):
         notes = [md for md in folder.glob("*.md") if read_trusted_video_id(md) == video.video_id]
-        yield from sorted(
-            notes, key=lambda md: (md.stat().st_mtime_ns, len(md.stem), md.name), reverse=True
-        )
+        yield from sorted(notes, key=_freshness, reverse=True)
 
 
 def _find_existing_04_md(
     video_id: str, playlist_title: str, run_date: datetime, *, vault_root: Path
 ) -> Path | None:
-    """Locate the stage 04 md for a checkpoint-skipped video."""
+    """Locate the newest stage 04 md for a checkpoint-skipped video."""
     from .checkpoint import _find_learning_folder
 
     folder = _find_learning_folder(playlist_title, run_date, vault_root=vault_root)
     if folder is None:
         return None
-    for md in folder.glob("*.md"):
-        if read_trusted_video_id(md) == video_id:
-            return md
-    return None
+    notes = [md for md in folder.glob("*.md") if read_trusted_video_id(md) == video_id]
+    return max(notes, key=_freshness, default=None)
 
 
 def _load_existing_04_body(
@@ -472,7 +481,8 @@ def _collect_existing_learning_bodies(
         )
 
     by_video_id: dict[str, str] = {}
-    for md in sorted(learning_dir.glob("*.md")):
+    # The last note read for a video wins, so read the newest one last.
+    for md in sorted(learning_dir.glob("*.md"), key=_freshness):
         try:
             data = md.read_bytes()
         except OSError:
