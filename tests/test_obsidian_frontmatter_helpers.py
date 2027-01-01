@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from pipeline_youtube.obsidian import read_frontmatter_field, upsert_frontmatter_field
 from pipeline_youtube.services import obsidian as obsidian_mod
+from pipeline_youtube.services.checkpoint import extract_trusted_video_id
 from pipeline_youtube.services.obsidian import build_frontmatter
 
 
@@ -142,3 +146,74 @@ def test_upsert_drops_invisible_characters():
     zwsp, rlo = chr(0x200B), chr(0x202E)
     out = upsert_frontmatter_field('---\ntitle: "t"\n---\n', "one_liner", f"a{zwsp}b{rlo}c")
     assert 'one_liner: "abc"' in out
+
+
+# Values that are easy to get wrong inside a double-quoted YAML scalar.
+_ROUND_TRIP_VALUES = [
+    "---",
+    "a---b",
+    "a\\b",
+    "ends with \\",
+    'say "hi"',
+    "\\1 and \\g<0>",
+    'mix --- \\ "q" \\n',
+]
+
+
+def _quoted_fields(md: str) -> dict[str, str]:
+    """Decode every `key: "value"` line of the leading frontmatter.
+
+    The writer only emits the escapes ``\\\\`` and ``\\"``, which JSON and YAML
+    double-quoted strings read the same way.
+    """
+    block = md[len("---\n") : md.index("\n---", 3)]
+    pairs = (line.split(": ", 1) for line in block.split("\n"))
+    return {key: json.loads(value) for key, value in pairs if value.startswith('"')}
+
+
+def _frontmatter(title: str, playlist: str = "p", video_id: str = "_h3decBW12Q") -> str:
+    return build_frontmatter(
+        dt=datetime(2026, 4, 18, 8, 0),
+        title=title,
+        url=f"https://www.youtube.com/watch?v={video_id}",
+        extra={"playlist": playlist, "video_id": video_id},
+    )
+
+
+@pytest.mark.parametrize("value", _ROUND_TRIP_VALUES)
+def test_every_value_reads_back(value: str):
+    md = upsert_frontmatter_field(_frontmatter(value, playlist=value), "one_liner", value)
+    fields = _quoted_fields(md)
+    assert fields["title"] == value
+    assert fields["playlist"] == value
+    assert fields["one_liner"] == value
+
+
+@pytest.mark.parametrize("value", _ROUND_TRIP_VALUES)
+def test_upsert_writes_the_same_line_for_new_and_existing_keys(value: str):
+    inserted = upsert_frontmatter_field("---\ndate: x\n---\nbody\n", "title", value)
+    updated = upsert_frontmatter_field('---\ndate: x\ntitle: "old"\n---\nbody\n', "title", value)
+    assert updated == inserted
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "x\n---\ny",
+        "x\r\n---\r\ny",
+        "\n---",
+        *(f"x{chr(c)}---{chr(c)}y" for c in (0x85, 0x2028, 0x2029)),
+    ],
+)
+def test_a_value_never_closes_the_frontmatter(value: str):
+    md = upsert_frontmatter_field(_frontmatter(value, playlist=value), "one_liner", value)
+    md += "\nbody\n"
+    assert md.count("\n---") == 1
+    assert [line for line in md.splitlines() if line.startswith("---")] == ["---", "---"]
+    assert set(_quoted_fields(md)) == {"title", "URL", "playlist", "video_id", "one_liner"}
+
+
+def test_checkpoint_reads_back_an_id_with_consecutive_hyphens():
+    video_id = "ab---cdefgh"
+    md = _frontmatter("t", video_id=video_id)
+    assert extract_trusted_video_id(md.encode("utf-8")) == video_id
