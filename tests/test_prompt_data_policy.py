@@ -13,6 +13,7 @@ import re
 
 import pytest
 
+from pipeline_youtube.evaluation.evaluators import COVERAGE_SYSTEM_PROMPT, PEDAGOGY_SYSTEM_PROMPT
 from pipeline_youtube.handson.planner import PLAN_SYSTEM_PROMPT
 from pipeline_youtube.handson.segmenter import SEGMENT_SYSTEM_PROMPT
 from pipeline_youtube.handson.steps import MOC_SYSTEM_PROMPT, STEP_SYSTEM_PROMPT
@@ -38,6 +39,8 @@ _PROMPTS = {
     "handson_plan": PLAN_SYSTEM_PROMPT,
     "handson_step": STEP_SYSTEM_PROMPT,
     "handson_moc": MOC_SYSTEM_PROMPT,
+    "eval_coverage": COVERAGE_SYSTEM_PROMPT,
+    "eval_pedagogy": PEDAGOGY_SYSTEM_PROMPT,
 }
 
 
