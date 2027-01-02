@@ -162,10 +162,16 @@ Options:
 > そのフォルダに Stage 05 のノートが既に在ると、`00_MOC.md` と、番号と名が同じ章のノートは、手で直した字ごと
 > 上書きされる。章の番号か名が替わると、前の回の章のノートも横に残る。`--resume-reviewed` の 2 回目は、
 > `04_Learning_Material` のノートも上書きする。残したいノートは、先に別の場所へ写しておく。
-> `--stop-after-capture` の後の 1 回目の `--resume-reviewed` では、上書きする物がまだ無い。
+> 初めて処理するプレイリストなら、`--stop-after-capture` の後の 1 回目の `--resume-reviewed` では、
+> 上書きする物がまだ無い。
 >
-> **同じ日のうちに Stage 05 だけをやり直すなら、通常の実行をもう 1 度打つ**: Stage 04 まで済んだ動画は飛ばし、
-> Stage 05 だけを新しいフォルダに書くので、前の回のノートは替わらない。翌日以降は 01 からやり直しになる。
+> **同じ日のうちに Stage 05 だけをやり直すなら、通常の実行をもう 1 度打つ** (`--synthesis-only`・
+> `--resume-reviewed`・`--sub-agents` は付けない): Stage 04 まで済んだ動画は飛ばし、Stage 05 を新しいフォルダに
+> 書くので、前の回のノートは替わらない。まだ 04 が無い動画 (校閲していない動画など) は 01 から実行する。
+> 「同じ日」は、04 のフォルダの名の日付が、打つ日と同じという意味。日付が違えば、全部の動画が 01 からになる。
+> `--sub-agents` を 2 以上にして打つと、05 が前の回のフォルダに上書きされる事がある。
+> 済んだ動画を探すのは、その日のいちばん新しい 04 のフォルダ 1 つだけ。2 回目に一部の動画だけを処理すると、
+> 3 回目は、残りの動画も 01 からになる。
 
 ### 並列処理
 
@@ -202,8 +208,8 @@ content-addressed な永続キャッシュ (`pipeline_youtube/cache.py`) をリ�
 ### AI モデル
 
 - **`--model`** (default `sonnet`): Stage 02 (要約) / 04 (学習材料) / 05 (synthesis) が使う LLM モデル。`sonnet` / `haiku` / `opus` のエイリアス、または full ID (`claude-sonnet-4-6` 等)。
-- **`--provider {anthropic,ollama,lmstudio}`**: その実行だけ、全部の段をこのプロバイダの既定モデルにする。未指定なら `config.json` の `models` のとおり。
-- **`--hybrid`**: 重い段 (`stage_04` / `leader`) だけ Anthropic を使う。`config.json` の `providers.anthropic` が要る。
+- **`--provider {anthropic,ollama,lmstudio}`**: その実行だけ、全部の段をこのプロバイダの既定モデルにする。ただし字幕の誤変換の訂正 (`stage_01_correct`) は、`transcript_correction` が `true` なら、いつも Anthropic を呼ぶ。未指定なら `config.json` の `models` のとおり。
+- **`--hybrid`**: 重い段 (`stage_04` / `leader`。`--handson` では `handson_step` / `handson_moc` も) を Anthropic にする。`config.json` の `providers.anthropic` が要る。
 
 ### Stage 05 (Synthesis) チューニング
 
@@ -235,7 +241,7 @@ uv run python -m pipeline_youtube.main "<URL>" --model haiku --capture-format gi
 # 5 本同時処理
 uv run python -m pipeline_youtube.main "<URL>" --concurrency 5
 
-# 05 だけを新しいフォルダに作り直す (同じ日のうち): 通常実行と同じ命令をもう 1 度
+# 05 だけを新しいフォルダに作り直す (同じ日のうち・--sub-agents は付けない): 通常の実行をもう 1 度
 uv run python -m pipeline_youtube.main "<URL>" --max-chapters 6
 
 # 同じ日の 04 から、同じフォルダの 05 を作り直す (前の回の 05 に上書きするので、上の注意を読む)

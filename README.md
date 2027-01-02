@@ -166,8 +166,8 @@ export ANTHROPIC_API_KEY=sk-ant-api03-xxxxx
 config.json を編集せずに、**その実行だけ**バックエンドを切り替えられます。**config.json が真実**で、フラグはその上に乗る粗い上書きです。
 
 - **無指定**: config.json の `models`（工程別指定）をそのまま使用。**Anthropic を既定にしたいなら `models` を Anthropic で書く**（下の例）。
-- **`--provider {anthropic|ollama|lmstudio}`**: 全工程をそのプロバイダの既定モデルに上書き（= 単一モデル実行）。`providers.<名前>.default_model` があればそれを、無ければ内蔵フォールバック（anthropic→`sonnet` 等）を使用。
-- **`--hybrid`**: 重い工程（`stage_04` / `leader`）だけ Anthropic に引き上げ（要 `providers.anthropic`）。`--provider ollama --hybrid` で「軽い工程はローカル・重い工程は Anthropic」。
+- **`--provider {anthropic|ollama|lmstudio}`**: 全工程をそのプロバイダの既定モデルに上書き（= 単一モデル実行）。`providers.<名前>.default_model` があればそれを、無ければ内蔵フォールバック（anthropic→`sonnet` 等）を使用。ただし字幕の誤変換の訂正（`stage_01_correct`）は、`transcript_correction` が `true` なら、いつも Anthropic を呼ぶ。
+- **`--hybrid`**: 重い工程（`stage_04` / `leader`。`--handson` では `handson_step` / `handson_moc` も）を Anthropic に引き上げ（要 `providers.anthropic`）。`--provider ollama --hybrid` で「軽い工程はローカル・重い工程は Anthropic」。
 - 重い工程がオープン/ローカル backend になる場合、起動時に**品質低下の警告**を表示（自動では再ルートしない）。
 - これらのフラグは **`--sub-agents` の各ワーカーへ自動的に引き継がれます**。
 
@@ -246,16 +246,22 @@ uv run python -m pipeline_youtube.main "https://www.youtube.com/watch?v=VIDEO_ID
 > そのフォルダに Stage 05 のノートが既に在ると、`00_MOC.md` と、番号と名が同じ章のノートは、手で直した字ごと
 > 上書きされる。章の番号か名が替わると、前の回の章のノートも横に残る。`--resume-reviewed` の 2 回目は、
 > `04_Learning_Material` のノートも上書きする。残したいノートは、先に別の場所へ写しておく。
-> `--stop-after-capture` の後の 1 回目の `--resume-reviewed` では、上書きする物がまだ無い。
+> 初めて処理するプレイリストなら、`--stop-after-capture` の後の 1 回目の `--resume-reviewed` では、
+> 上書きする物がまだ無い。
 >
-> **同じ日のうちに Stage 05 だけをやり直すなら、通常の実行をもう 1 度打つ**: Stage 04 まで済んだ動画は飛ばし、
-> Stage 05 だけを新しいフォルダに書くので、前の回のノートは替わらない。翌日以降は 01 からやり直しになる。
+> **同じ日のうちに Stage 05 だけをやり直すなら、通常の実行をもう 1 度打つ** (`--synthesis-only`・
+> `--resume-reviewed`・`--sub-agents` は付けない): Stage 04 まで済んだ動画は飛ばし、Stage 05 を新しいフォルダに
+> 書くので、前の回のノートは替わらない。まだ 04 が無い動画 (校閲していない動画など) は 01 から実行する。
+> 「同じ日」は、04 のフォルダの名の日付が、打つ日と同じという意味。日付が違えば、全部の動画が 01 からになる。
+> `--sub-agents` を 2 以上にして打つと、05 が前の回のフォルダに上書きされる事がある。
+> 済んだ動画を探すのは、その日のいちばん新しい 04 のフォルダ 1 つだけ。2 回目に一部の動画だけを処理すると、
+> 3 回目は、残りの動画も 01 からになる。
 
 CLI オプションは元リポジトリと共通の物に、キャッシュ (`--cache-dir` など)・同時実行の上限 (`--llm-concurrency` など)・
 プロバイダの切り替え (`--provider` / `--hybrid`) を足しています。`--concurrency` の既定は 3 です。詳細は [docs/cli.md](docs/cli.md) を参照。
 Stage 05 が `[error] synthesis: beta_no_chapters` か `leader_no_chapters` で止まった時は、返ってきた章立てか章が 0 で、
-ノートは替わっていません。同じ日のうちに同じ命令をもう 1 度打つと、04 を使い回して 05 だけをやり直します
-(`--cache-llm-synthesis` を付けた時は、外して打ちます)。
+ノートは替わっていません。同じ日のうちに通常の実行 (`--synthesis-only`・`--resume-reviewed`・`--sub-agents` は
+付けない) をもう 1 度打つと、04 を使い回して 05 だけをやり直します (`--cache-llm-synthesis` を付けた時は、外して打ちます)。
 ハンズオンモードの詳細は [docs/handson-mode.md](docs/handson-mode.md) を参照。
 
 ## パイプライン概要
