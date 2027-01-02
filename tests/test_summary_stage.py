@@ -238,6 +238,24 @@ class TestRepairRetry:
         assert "## 要点タイムライン" in post
         assert "要約の自動生成に失敗しました" in post
 
+    def test_validation_error_is_logged_as_one_plain_line(self, vault, monkeypatch, caplog):
+        def fail(body):
+            raise summary_stage.SummaryOutputError("bad\x1b[31m\x9b2J\rok\nforged")
+
+        video = _video()
+        paths = create_placeholder_notes(
+            video, datetime(2026, 4, 14, 21, 41), dry_run=False, vault_root=vault
+        )
+        transcript = _transcript([TranscriptSnippet("本文", 0.0, 30.0)])
+        fake, _ = _sequenced_invoke([_BAD_OUTPUT])
+        monkeypatch.setattr(summary_stage, "invoke_claude", fake)
+        monkeypatch.setattr(summary_stage, "_validate_summary_output", fail)
+
+        summary_stage.run_stage_summary(video, paths["summary"], transcript, cache=_NO_CACHE)
+
+        assert len(caplog.messages) == summary_stage.MAX_SUMMARY_REPAIR_RETRIES + 1
+        assert all("bad[31m2J ok forged" in m for m in caplog.messages)
+
     def test_empty_output_triggers_repair(self, vault, monkeypatch):
         video = _video()
         run_time = datetime(2026, 4, 14, 21, 41)
