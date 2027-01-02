@@ -471,6 +471,18 @@ class TestOutputWithoutChapters:
         assert len(result.agent_results) == 1 + beta_calls
         assert self._files(folder) == before
 
+    def test_empty_retry_keeps_the_plan_before_it(self, vault, monkeypatch):
+        plan = json.loads(BETA_OUT)
+        plan["chapters"][0]["topic_ids"] = ["t001"]  # t002 is missing, so it runs again
+        empty_plan = json.dumps({"chapters": []})
+        _queue_invoke(monkeypatch, [ALPHA_OUT, json.dumps(plan), *[empty_plan] * 3, LEADER_OUT])
+        result = self._run(vault, datetime(2026, 4, 15, 10), profile="standard")
+        assert result.error is None
+        assert [c.label for c in result.chapters] == ["Chapter A"]
+        assert result.coverage is not None
+        assert result.coverage.missing_topic_ids == ["t002"]
+        assert len(result.chapter_paths) == 1
+
     def test_first_output_changes_no_note(self, vault, monkeypatch):
         folder, before = self._earlier_run(vault, monkeypatch)
         _queue_invoke(monkeypatch, [ALPHA_OUT, BETA_OUT, self.NO_CHAPTERS])

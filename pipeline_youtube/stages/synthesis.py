@@ -515,7 +515,7 @@ def run_stage_synthesis(
         if not coverage.missing_topic_ids:
             break
         try:
-            chapters, retry_res = call_beta(
+            retry_chapters, retry_res = call_beta(
                 topics,
                 model=beta_model,
                 max_chapters=max_chapters,
@@ -528,7 +528,9 @@ def run_stage_synthesis(
             # Leader absorb the residual. Don't abort the stage.
             break
         agent_results.append(retry_res)
-        coverage = compute_coverage(topics, chapters)
+        if retry_chapters:  # an empty plan must not replace a usable one
+            chapters = retry_chapters
+            coverage = compute_coverage(topics, chapters)
 
     if not chapters:
         # The Leader follows this plan. Without one, its chapters have no basis.
