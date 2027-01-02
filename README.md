@@ -66,7 +66,8 @@ graph TD
 ## セットアップ
 
 ```bash
-# 前提: Python 3.13, uv, yt-dlp, ffmpeg が PATH にあること
+# 前提: Python 3.13 以上, uv, yt-dlp, ffmpeg が PATH にあること
+git clone https://github.com/theosera/pipeline-youtube-SDK.git
 cd pipeline-youtube-SDK
 uv sync
 
@@ -213,13 +214,18 @@ uv run python -m pipeline_youtube.main "https://www.youtube.com/playlist?list=PL
 # 文字起こし)。★`--extra whisper` を付けないと uv が Whisper を毎回剥がす点に注意。
 uv run --extra whisper python -m pipeline_youtube.main "https://www.youtube.com/playlist?list=PLxxx"
 
-# dry-run (Vault 書き込みなし)
+# dry-run (Vault 書き込みなし。LLM は呼ぶ。Stage 03 から先は確かめられない)
 uv run python -m pipeline_youtube.main "URL" --dry-run
 
 # Stage 05 をスキップ
 uv run python -m pipeline_youtube.main "URL" --skip-synthesis
 
-# Stage 05 だけ再実行
+# 要約を自分で確かめてから続ける: 01〜03 で止め、02 のノートの reviewed を true に替えてから再開
+uv run python -m pipeline_youtube.main "URL" --stop-after-capture
+uv run python -m pipeline_youtube.main "URL" --resume-reviewed
+
+# Stage 05 だけ再実行 (同じ日の 04 を読む)
+# ★前の回の 05 のノートに上書きする。同じ日のうちなら、通常の実行をもう 1 度打つほうがよい (下の注意)
 uv run python -m pipeline_youtube.main "URL" --synthesis-only
 
 # 単一動画
@@ -236,7 +242,20 @@ uv run python -m pipeline_youtube.main "URL" --provider ollama --hybrid  # 軽=�
 uv run python -m pipeline_youtube.main "https://www.youtube.com/watch?v=VIDEO_ID" --handson
 ```
 
-CLI オプションは元リポジトリと同一です。詳細は [docs/cli.md](docs/cli.md) を参照。
+> ⚠️ **2 回目の書き直しに注意**: `--synthesis-only` と `--resume-reviewed` は、前の回と同じフォルダに書く。
+> そのフォルダに Stage 05 のノートが既に在ると、`00_MOC.md` と、番号と名が同じ章のノートは、手で直した字ごと
+> 上書きされる。章の番号か名が替わると、前の回の章のノートも横に残る。`--resume-reviewed` の 2 回目は、
+> `04_Learning_Material` のノートも上書きする。残したいノートは、先に別の場所へ写しておく。
+> `--stop-after-capture` の後の 1 回目の `--resume-reviewed` では、上書きする物がまだ無い。
+>
+> **同じ日のうちに Stage 05 だけをやり直すなら、通常の実行をもう 1 度打つ**: Stage 04 まで済んだ動画は飛ばし、
+> Stage 05 だけを新しいフォルダに書くので、前の回のノートは替わらない。翌日以降は 01 からやり直しになる。
+
+CLI オプションは元リポジトリと共通の物に、キャッシュ (`--cache-dir` など)・同時実行の上限 (`--llm-concurrency` など)・
+プロバイダの切り替え (`--provider` / `--hybrid`) を足しています。`--concurrency` の既定は 3 です。詳細は [docs/cli.md](docs/cli.md) を参照。
+Stage 05 が `[error] synthesis: beta_no_chapters` か `leader_no_chapters` で止まった時は、返ってきた章立てか章が 0 で、
+ノートは替わっていません。同じ日のうちに同じ命令をもう 1 度打つと、04 を使い回して 05 だけをやり直します
+(`--cache-llm-synthesis` を付けた時は、外して打ちます)。
 ハンズオンモードの詳細は [docs/handson-mode.md](docs/handson-mode.md) を参照。
 
 ## パイプライン概要

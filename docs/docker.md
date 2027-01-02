@@ -26,7 +26,7 @@ there is no host privilege left to contain.
 ## Build the image
 
 ```bash
-cd pipeline-youtube-repo
+cd pipeline-youtube-SDK
 docker build -f docker/Dockerfile.capture -t pipeline-youtube-capture:latest .
 ```
 
