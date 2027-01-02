@@ -530,6 +530,16 @@ def run_stage_synthesis(
         agent_results.append(retry_res)
         coverage = compute_coverage(topics, chapters)
 
+    if not chapters:
+        # The Leader follows this plan. Without one, its chapters have no basis.
+        return SynthesisStageResult(
+            topics=topics,
+            coverage=coverage,
+            agent_results=agent_results,
+            error="beta_no_chapters: the chapter plan is empty; no note was changed",
+            profile=resolved_profile,
+        )
+
     try:
         leader_output, leader_res = call_leader(
             videos,

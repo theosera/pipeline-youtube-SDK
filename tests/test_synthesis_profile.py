@@ -454,6 +454,23 @@ class TestOutputWithoutChapters:
             str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file()
         }
 
+    @pytest.mark.parametrize(
+        ("topics", "beta_calls"),
+        # Missing topics make the chapter architect try again, up to three times.
+        [(ALPHA_OUT, 4), (json.dumps({"topics": []}), 1)],
+        ids=["topics", "no_topics"],
+    )
+    def test_empty_plan_stops_before_the_leader(self, vault, monkeypatch, topics, beta_calls):
+        folder, before = self._earlier_run(vault, monkeypatch)
+        empty_plan = json.dumps({"chapters": []})
+        # A Leader that makes up chapters must not hide the empty plan.
+        _queue_invoke(monkeypatch, [topics, *[empty_plan] * beta_calls, LEADER_OUT])
+        result = self._run(vault, datetime(2026, 4, 15, 10), profile="full")
+        assert result.error is not None
+        assert result.error.startswith("beta_no_chapters:")
+        assert len(result.agent_results) == 1 + beta_calls
+        assert self._files(folder) == before
+
     def test_first_output_changes_no_note(self, vault, monkeypatch):
         folder, before = self._earlier_run(vault, monkeypatch)
         _queue_invoke(monkeypatch, [ALPHA_OUT, BETA_OUT, self.NO_CHAPTERS])
