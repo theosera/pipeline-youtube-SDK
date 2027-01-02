@@ -13,6 +13,7 @@ produce:
             ...
             _meta/
                 duplicate_score.json
+                held/{YYYY-MM-DD-HHMMSS}/   (only when a run was stopped)
 
 Execution is **sequential** (α→β→Leader) because the roles depend on
 each other's output. Coverage (α topics vs β chapter topic_ids) is
@@ -76,6 +77,7 @@ if TYPE_CHECKING:
 
 SYNTHESIS_BASE = "Permanent Note/08_YouTube学習/05_Synthesis"
 META_SUBDIR = "_meta"
+HELD_SUBDIR = "held"
 DUPLICATE_SCORE_FILENAME = "duplicate_score.json"
 MIN_PLAYLIST_SIZE = 3
 
@@ -285,6 +287,81 @@ def _align_chapter_wikilink_targets(text: str, chapters: list[SynthesisChapterBo
     return map_wikilink_targets(text, rewrites.get)
 
 
+def _new_held_dir(playlist_dir: Path, run_time: datetime) -> Path:
+    """Return a folder that no earlier run used (`--run-timestamp` can repeat a time)."""
+    base = playlist_dir / META_SUBDIR / HELD_SUBDIR / run_time.strftime("%Y-%m-%d-%H%M%S")
+    candidate, n = base, 2
+    while candidate.exists():
+        candidate = base.with_name(f"{base.name}-{n}")
+        n += 1
+    return candidate
+
+
+def _write_notes(
+    leader_output: LeaderOutput,
+    target_dir: Path,
+    *,
+    videos: list[VideoMeta],
+    learning_md_bodies: list[str],
+    summary_ranges: Mapping[str, Sequence[SummaryRange]],
+    run_time: datetime,
+    playlist_title: str,
+) -> tuple[Path, list[Path]]:
+    """Write the MOC and chapter notes of one Leader output under ``target_dir``."""
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    allowed_assets = extract_allowed_embeds(learning_md_bodies)
+    # Align [[NN_<label>]] targets to the exact stems write_chapter will create
+    # (fold + sanitize + truncate). Keep those stems opted into markdown folding
+    # so a residual homoglyph in a chapter link still folds with the filename.
+    generated_chapter_link_targets = {
+        chapter_note_stem(chapter.chapter_index, chapter.label)
+        for chapter in leader_output.chapters
+    }
+    video_sections = build_video_sections(videos, leader_output.chapters, summary_ranges)
+    leader_moc_body = _align_chapter_wikilink_targets(
+        leader_output.moc.body_markdown, leader_output.chapters
+    )
+    aligned_moc = SynthesisMoc(
+        title=leader_output.moc.title,
+        body_markdown=f"{leader_moc_body.rstrip()}\n\n{video_sections}",
+    )
+    aligned_chapters = [
+        SynthesisChapterBody(
+            chapter_index=chapter.chapter_index,
+            label=chapter.label,
+            category=chapter.category,
+            source_video_ids=chapter.source_video_ids,
+            body_markdown=_align_chapter_wikilink_targets(
+                chapter.body_markdown, leader_output.chapters
+            ),
+        )
+        for chapter in leader_output.chapters
+    ]
+
+    moc_path = target_dir / "00_MOC.md"
+    write_moc(
+        aligned_moc,
+        moc_path,
+        run_time=run_time,
+        playlist_title=playlist_title,
+        allowed_assets=allowed_assets,
+        generated_chapter_link_targets=generated_chapter_link_targets,
+    )
+
+    chapter_paths: list[Path] = []
+    for chapter_body in aligned_chapters:
+        path = write_chapter(
+            chapter_body,
+            target_dir,
+            run_time=run_time,
+            playlist_title=playlist_title,
+            allowed_assets=allowed_assets,
+        )
+        chapter_paths.append(path)
+    return moc_path, chapter_paths
+
+
 def run_stage_synthesis(
     videos: list[VideoMeta],
     learning_md_bodies: list[str],
@@ -438,7 +515,7 @@ def run_stage_synthesis(
         if not coverage.missing_topic_ids:
             break
         try:
-            chapters, retry_res = call_beta(
+            retry_chapters, retry_res = call_beta(
                 topics,
                 model=beta_model,
                 max_chapters=max_chapters,
@@ -451,7 +528,19 @@ def run_stage_synthesis(
             # Leader absorb the residual. Don't abort the stage.
             break
         agent_results.append(retry_res)
-        coverage = compute_coverage(topics, chapters)
+        if retry_chapters:  # an empty plan must not replace a usable one
+            chapters = retry_chapters
+            coverage = compute_coverage(topics, chapters)
+
+    if not chapters:
+        # The Leader follows this plan. Without one, its chapters have no basis.
+        return SynthesisStageResult(
+            topics=topics,
+            coverage=coverage,
+            agent_results=agent_results,
+            error="beta_no_chapters: the chapter plan is empty; no note was changed",
+            profile=resolved_profile,
+        )
 
     try:
         leader_output, leader_res = call_leader(
@@ -475,6 +564,17 @@ def run_stage_synthesis(
             profile=resolved_profile,
         )
     agent_results.append(leader_res)
+    if not leader_output.chapters:
+        # A MOC with no chapters is not a result. In the folder of an earlier run
+        # (`--synthesis-only`) it would also replace the MOC of those chapters.
+        return SynthesisStageResult(
+            topics=topics,
+            chapters=chapters,
+            coverage=coverage,
+            agent_results=agent_results,
+            error="leader_no_chapters: the output has no chapters; no note was changed",
+            profile=resolved_profile,
+        )
 
     # Reviewer pass (profile = full / parallel+full). One-shot: if fixes
     # are non-empty, re-render Leader once with the feedback appended.
@@ -488,6 +588,7 @@ def run_stage_synthesis(
     # Exception for that reason.
     reviewer_feedback: ReviewerFeedback | None = None
     reviewer_status: str = "skipped"
+    revision_error: str | None = None
     if resolved_profile.uses_reviewer:
         reviewer_status = "failed"
         try:
@@ -507,7 +608,7 @@ def run_stage_synthesis(
 
         if reviewer_feedback and reviewer_feedback.needs_revision:
             try:
-                leader_output, leader_retry_res = rerun_leader_with_feedback(
+                revised_output, leader_retry_res = rerun_leader_with_feedback(
                     videos,
                     learning_md_bodies,
                     topics,
@@ -520,6 +621,13 @@ def run_stage_synthesis(
                     cache=cache,
                 )
                 agent_results.append(leader_retry_res)
+                if revised_output.chapters:
+                    leader_output = revised_output
+                else:
+                    revision_error = (
+                        "leader_no_chapters: the output after the review has no chapters; "
+                        "no note was changed"
+                    )
             except Exception:
                 # Revision re-run failed: keep the original leader output.
                 pass
@@ -542,62 +650,39 @@ def run_stage_synthesis(
             coverage=coverage,
             leader_output=leader_output,
             agent_results=agent_results,
+            error=revision_error,
             profile=resolved_profile,
             reviewer_feedback=reviewer_feedback,
         )
 
     # Write files
-    playlist_dir.mkdir(parents=True, exist_ok=True)
-
-    allowed_assets = extract_allowed_embeds(learning_md_bodies)
-    # Align [[NN_<label>]] targets to the exact stems write_chapter will create
-    # (fold + sanitize + truncate). Keep those stems opted into markdown folding
-    # so a residual homoglyph in a chapter link still folds with the filename.
-    generated_chapter_link_targets = {
-        chapter_note_stem(chapter.chapter_index, chapter.label)
-        for chapter in leader_output.chapters
-    }
-    video_sections = build_video_sections(videos, leader_output.chapters, ranges_by_video)
-    leader_moc_body = _align_chapter_wikilink_targets(
-        leader_output.moc.body_markdown, leader_output.chapters
-    )
-    aligned_moc = SynthesisMoc(
-        title=leader_output.moc.title,
-        body_markdown=f"{leader_moc_body.rstrip()}\n\n{video_sections}",
-    )
-    aligned_chapters = [
-        SynthesisChapterBody(
-            chapter_index=chapter.chapter_index,
-            label=chapter.label,
-            category=chapter.category,
-            source_video_ids=chapter.source_video_ids,
-            body_markdown=_align_chapter_wikilink_targets(
-                chapter.body_markdown, leader_output.chapters
-            ),
+    notes_dir = playlist_dir
+    if revision_error is not None:
+        # Keep the notes of an earlier run as they are, and do not lose the
+        # output that the reviewer read.
+        notes_dir = _new_held_dir(playlist_dir, run_time)
+        revision_error += (
+            f"; the output before the review is in {META_SUBDIR}/{HELD_SUBDIR}/{notes_dir.name}"
         )
-        for chapter in leader_output.chapters
-    ]
-
-    moc_path = playlist_dir / "00_MOC.md"
-    write_moc(
-        aligned_moc,
-        moc_path,
+    moc_path, chapter_paths = _write_notes(
+        leader_output,
+        notes_dir,
+        videos=videos,
+        learning_md_bodies=learning_md_bodies,
+        summary_ranges=ranges_by_video,
         run_time=run_time,
         playlist_title=playlist_title,
-        allowed_assets=allowed_assets,
-        generated_chapter_link_targets=generated_chapter_link_targets,
     )
-
-    chapter_paths: list[Path] = []
-    for chapter_body in aligned_chapters:
-        path = write_chapter(
-            chapter_body,
-            playlist_dir,
-            run_time=run_time,
-            playlist_title=playlist_title,
-            allowed_assets=allowed_assets,
+    if revision_error is not None:
+        return SynthesisStageResult(
+            topics=topics,
+            chapters=chapters,
+            coverage=coverage,
+            agent_results=agent_results,
+            error=revision_error,
+            profile=resolved_profile,
+            reviewer_feedback=reviewer_feedback,
         )
-        chapter_paths.append(path)
 
     meta_dir = playlist_dir / META_SUBDIR
     meta_dir.mkdir(parents=True, exist_ok=True)
