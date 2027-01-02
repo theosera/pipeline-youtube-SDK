@@ -112,7 +112,7 @@ def classify_segments(
             # stages/summary.py repair pattern, bounded to one retry).
             attempt_prompt = (
                 "前回の出力は JSON として解釈できませんでした。\n"
-                f"検出された問題: {last_error}\n"
+                f"検出された問題:\n{wrap_untrusted(last_error)}\n"
                 "説明文・コードフェンスを付けず、指定スキーマの JSON のみを再出力してください。\n\n"
                 f"{prompt}"
             )
