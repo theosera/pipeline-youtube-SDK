@@ -49,7 +49,11 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from ..obsidian import format_playlist_folder_name, sanitize_title_for_filename
+from ..obsidian import (
+    format_playlist_folder_name,
+    playlist_folder_title,
+    playlist_title_needles,
+)
 from ..pipeline import LEARNING_BASE, LEGACY_LEARNING_DIR, UNIT_DIRS
 from .path_safety import ensure_safe_path
 
@@ -156,9 +160,9 @@ def _find_learning_folder(
     """Locate the 04_Learning_Material playlist folder for a given date.
 
     Tries the canonical name first (`YYYY-MM-DD-HHmm <title>`), then
-    falls back to any folder starting with today's date prefix and
-    containing the sanitized playlist title. Returns None if nothing
-    matches.
+    falls back to the newest folder of the same day that carries exactly
+    this playlist's title (see ``playlist_title_needles``). Returns None if
+    nothing matches.
 
     Historical `04_Lerning_Material` (typo) folders are also searched
     so existing vaults continue to work without renaming. See
@@ -182,24 +186,22 @@ def _find_learning_folder(
     if canonical.exists():
         return canonical
 
-    # Fallback: date prefix + title substring (handles legacy folder names)
+    # Fallback: date prefix + title (handles legacy folder names)
     date_prefix = run_date.strftime("%Y-%m-%d")
-
-    # Also handle `/`-separated playlist titles (take last segment). Guard on the
-    # stripped title that is actually used below: an empty needle would make the
-    # `in child.name` substring test match every date-prefixed folder.
-    from ..obsidian import _strip_playlist_category_prefix
-
-    display_title = _strip_playlist_category_prefix(playlist_title)
-    title_needle = sanitize_title_for_filename(display_title)
-    if not title_needle:
+    title_needles = playlist_title_needles(playlist_title)
+    if not title_needles:
         return None
 
-    for b in bases:
-        for child in b.iterdir():
-            if child.is_dir() and child.name.startswith(date_prefix) and title_needle in child.name:
-                return child
-    return None
+    matches = [
+        child
+        for b in bases
+        for child in b.iterdir()
+        if child.is_dir()
+        and child.name.startswith(date_prefix)
+        and playlist_folder_title(child.name) in title_needles
+    ]
+    # The name opens with YYYY-MM-DD-HHmm, so the last one is the newest run.
+    return max(matches, key=lambda child: child.name, default=None)
 
 
 def is_video_complete(

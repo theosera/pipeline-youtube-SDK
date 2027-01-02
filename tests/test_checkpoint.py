@@ -84,6 +84,47 @@ class TestIsVideoComplete:
         _create_04_md(vault, "2026-04-16 AI駆動経営", _VID_A)
         assert is_video_complete(_VID_A, "AI駆動経営", dt, vault_root=vault) is True
 
+    def test_legacy_folder_with_an_invisible_char(self, vault):
+        """Folders from before the concealment defenses can hold a zero-width char."""
+        dt = datetime(2026, 4, 16, 12, 0)
+        _create_04_md(vault, f"2026-04-16-0914 AI{chr(0x200B)}駆動経営", _VID_A)
+        assert is_video_complete(_VID_A, "AI駆動経営", dt, vault_root=vault) is True
+
+    @pytest.mark.parametrize("code", [0x2028, 0x2029])
+    def test_legacy_folder_with_a_space_for_hidden_whitespace(self, vault, code):
+        """Older runs turned U+2028 in a title into a space; now it is deleted."""
+        dt = datetime(2026, 4, 16, 12, 0)
+        _create_04_md(vault, "2026-04-16-0914 Team Alpha", _VID_A)
+        title = f"Team{chr(code)}Alpha"
+        assert is_video_complete(_VID_A, title, dt, vault_root=vault) is True
+        assert is_video_complete(_VID_A, "TeamAlpha", dt, vault_root=vault) is False
+
+    def test_longer_title_is_another_playlist(self, vault):
+        """Its videos must not count as done for the shorter title, nor hide them."""
+        dt = datetime(2026, 4, 16, 12, 0)
+        _create_04_md(vault, "2026-04-16-1000 AI駆動経営 応用", _VID_A)
+        assert is_video_complete(_VID_A, "AI駆動経営", dt, vault_root=vault) is False
+        _create_04_md(vault, "2026-04-16-0914 AI駆動経営", _VID_B)
+        assert get_completed_video_ids("AI駆動経営", dt, vault_root=vault) == {_VID_B}
+
+    def test_title_with_nothing_to_compare(self, vault):
+        """An untitled folder of the same day may belong to any playlist."""
+        dt = datetime(2026, 4, 16, 12, 0)
+        _create_04_md(vault, "2026-04-16-0914", _VID_A)
+        assert is_video_complete(_VID_A, "???", dt, vault_root=vault) is False
+
+    def test_newest_same_day_run_is_used(self, vault, monkeypatch):
+        """``iterdir()`` has no defined order, so both orders must give one answer."""
+        dt = datetime(2026, 4, 16, 12, 0)
+        _create_04_md(vault, "2026-04-16-0914 AI駆動経営", _VID_A)
+        _create_04_md(vault, "2026-04-16-1000 AI駆動経営", _VID_B)
+        listed = Path.iterdir
+        for reverse in (False, True):
+            monkeypatch.setattr(
+                Path, "iterdir", lambda self, r=reverse: iter(sorted(listed(self), reverse=r))
+            )
+            assert get_completed_video_ids("AI駆動経営", dt, vault_root=vault) == {_VID_B}
+
     def test_slash_playlist_title(self, vault):
         """Playlist title with `/` — display title is last segment."""
         dt = datetime(2026, 4, 16, 9, 14)
