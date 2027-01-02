@@ -421,3 +421,74 @@ class TestRunStageWithProfile:
         assert result.reviewer_feedback is None
         meta = json.loads(result.meta_path.read_text(encoding="utf-8"))
         assert meta["reviewer_status"] == "failed"
+
+
+class TestOutputWithoutChapters:
+    """An output with no chapters must not count as a finished synthesis."""
+
+    NO_CHAPTERS = json.dumps({"moc": {"title": "T", "body_markdown": "new moc"}, "chapters": []})
+
+    def _run(self, vault: Path, run_time: datetime, **kwargs):
+        return run_stage_synthesis(
+            [_video(i) for i in range(1, 4)],
+            [f"body{i}" for i in range(1, 4)],
+            run_time=run_time,
+            playlist_title="Test Playlist",
+            vault_root=vault,
+            # `--synthesis-only` and `--resume-reviewed` write to an earlier folder.
+            folder_name_override="2026-04-15-0900 Test Playlist",
+            cache=_NO_CACHE,
+            **kwargs,
+        )
+
+    def _earlier_run(self, vault: Path, monkeypatch) -> tuple[Path, dict[str, bytes]]:
+        _queue_invoke(monkeypatch, [ALPHA_OUT, BETA_OUT, LEADER_OUT])
+        result = self._run(vault, datetime(2026, 4, 15, 9), profile="standard")
+        assert result.moc_path is not None
+        folder = result.moc_path.parent
+        return folder, self._files(folder)
+
+    @staticmethod
+    def _files(folder: Path) -> dict[str, bytes]:
+        return {
+            str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file()
+        }
+
+    def test_first_output_changes_no_note(self, vault, monkeypatch):
+        folder, before = self._earlier_run(vault, monkeypatch)
+        _queue_invoke(monkeypatch, [ALPHA_OUT, BETA_OUT, self.NO_CHAPTERS])
+        result = self._run(vault, datetime(2026, 4, 15, 10), profile="full")
+        assert result.error is not None
+        assert result.error.startswith("leader_no_chapters:")
+        assert result.chapter_paths == []
+        # The reviewer is not asked about an output that will not be used.
+        assert len(result.agent_results) == 3
+        assert self._files(folder) == before
+
+    def test_revised_output_keeps_the_first_one_aside(self, vault, monkeypatch):
+        folder, before = self._earlier_run(vault, monkeypatch)
+        first = json.loads(LEADER_OUT)
+        first["chapters"][0]["body_markdown"] = "text the reviewer read"
+        _queue_invoke(
+            monkeypatch,
+            [ALPHA_OUT, BETA_OUT, json.dumps(first), REVIEWER_FIX, self.NO_CHAPTERS],
+        )
+        result = self._run(vault, datetime(2026, 4, 15, 10), profile="full")
+        held = "_meta/held/2026-04-15-100000"
+        assert result.error is not None
+        assert result.error.startswith("leader_no_chapters:")
+        assert held in result.error
+        assert result.moc_path is None
+        after = self._files(folder)
+        assert {k: v for k, v in after.items() if not k.startswith(held)} == before
+        assert set(after) - set(before) == {f"{held}/00_MOC.md", f"{held}/01_Chapter A.md"}
+        assert "text the reviewer read" in after[f"{held}/01_Chapter A.md"].decode()
+
+    def test_dry_run_reports_it_and_writes_nothing(self, vault, monkeypatch):
+        _queue_invoke(
+            monkeypatch, [ALPHA_OUT, BETA_OUT, LEADER_OUT, REVIEWER_FIX, self.NO_CHAPTERS]
+        )
+        result = self._run(vault, datetime(2026, 4, 15, 10), profile="full", dry_run=True)
+        assert result.error is not None
+        assert result.error.startswith("leader_no_chapters:")
+        assert self._files(vault) == {}
