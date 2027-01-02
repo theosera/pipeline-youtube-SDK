@@ -27,7 +27,6 @@ produces notes. Only a missing transcript aborts.
 
 from __future__ import annotations
 
-import traceback
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -57,7 +56,7 @@ from ..obsidian import (
 from ..path_safety import ensure_safe_path
 from ..playlist import VideoMeta
 from ..providers.base import LLMResponse
-from ..sanitize import sanitize_untrusted_text
+from ..sanitize import print_exception_for_terminal, sanitize_for_terminal
 from .capture import CaptureResult, SummaryRange, capture_step_clips
 from .scripts import run_stage_scripts
 
@@ -167,7 +166,7 @@ def run_stage_handson(
             vault_root=vault_root,
         )
     except Exception as e:
-        traceback.print_exc()
+        print_exception_for_terminal()
         return HandsonStageResult(error=f"{type(e).__name__}: {e}")
 
 
@@ -224,13 +223,14 @@ def _run(
         use_innertube=use_innertube,
         cache=cache,
     )
-    reason = sanitize_untrusted_text(
+    reason = sanitize_for_terminal(
         transcript.fallback_reason, 500, context="transcript.fallback_reason"
     )
+    lang = sanitize_for_terminal(transcript.language, 40, context="transcript.language") or "-"
     click.echo(
         f" source={transcript.source.value}"
         f" snippets={len(transcript.snippets)}"
-        f" lang={transcript.language or '-'}" + (f" reason=({reason})" if reason else "")
+        f" lang={lang}" + (f" reason=({reason})" if reason else "")
     )
     if not transcript.snippets:
         return HandsonStageResult(scripts_path=scripts_path, error="no_transcript_snippets")
@@ -296,7 +296,8 @@ def _run(
         vault_root=vault_root,
     )
     if capture_result.error and not capture_result.outcomes:
-        click.echo(f" SKIPPED: {capture_result.error}")
+        error = sanitize_for_terminal(capture_result.error, context="capture.error")
+        click.echo(f" SKIPPED: {error}")
     else:
         click.echo(
             f" {capture_result.success_count}/{len(ranges)} clips"

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import click
 
 from .run_result import VideoRunResult, _print_cost_breakdown
+from .sanitize import sanitize_for_terminal
 
 if TYPE_CHECKING:
     from .stages.handson import HandsonStageResult
@@ -24,7 +25,9 @@ def report_video_summary(
     click.echo("\n=== Video processing summary ===")
     click.echo(f"succeeded: {len(succeeded)}/{total_videos}")
     for f in failed:
-        click.echo(f"  FAIL {f.video.video_id}: {f.error}")
+        click.echo(
+            f"  FAIL {f.video.video_id}: {sanitize_for_terminal(f.error, context='report.error')}"
+        )
 
 
 def report_synthesis(result: SynthesisStageResult) -> None:
@@ -32,7 +35,9 @@ def report_synthesis(result: SynthesisStageResult) -> None:
     if result.skipped:
         click.echo(f"[skip] {result.skip_reason}")
     elif result.error:
-        click.echo(f"[error] synthesis: {result.error}")
+        click.echo(
+            f"[error] synthesis: {sanitize_for_terminal(result.error, context='report.error')}"
+        )
     else:
         click.echo(f"MOC:       {result.moc_path}")
         click.echo(f"chapters:  {len(result.chapter_paths)}")
@@ -59,7 +64,9 @@ def report_handson(result: HandsonStageResult) -> None:
     from .handson.schemas import SegmentLabel
 
     if result.error:
-        click.echo(f"[error] handson: {result.error}")
+        click.echo(
+            f"[error] handson: {sanitize_for_terminal(result.error, context='report.error')}"
+        )
         return
     click.echo("\n=== Hands-on result ===")
     click.echo(
@@ -67,7 +74,7 @@ def report_handson(result: HandsonStageResult) -> None:
         f" qa={result.label_count(SegmentLabel.QA)}"
         f" tips={result.label_count(SegmentLabel.TIPS)}"
         + (
-            f" (fallback: {result.segment_fallback_reason})"
+            f" (fallback: {sanitize_for_terminal(result.segment_fallback_reason, context='report.error')})"
             if result.segment_fallback_reason
             else ""
         )

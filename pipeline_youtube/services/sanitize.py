@@ -23,15 +23,23 @@ from __future__ import annotations
 import json
 import re
 import sys
+import traceback
 from datetime import datetime
 from pathlib import Path
 
-# Keep \t (\x09) and \n (\x0a) — these are legitimate content.
-_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+# Keep \t (\x09), \n (\x0a) and \r (\x0d) — these are legitimate content.
+# \x80-\x9f are the 8-bit forms of the escape sequences (\x9b is CSI).
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
+# What sanitize_for_terminal turns into one space.
+_LINE_BREAKS_RE = re.compile(r"[\t\n\r]+")
 
 # Zero-width and invisible Unicode: ZWSP, ZWNJ, ZWJ, LRM, RLM, LS, PS,
-# various directional marks, word joiner, BOM, interlinear annotations.
-_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u2028-\u202f\u2060\ufeff\ufff9-\ufffb]")
+# various directional marks and isolates, word joiner, BOM, interlinear
+# annotations, and the tag characters, which spell ASCII text that is not shown.
+_ZERO_WIDTH_RE = re.compile(
+    r"[\u061c\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0000-\U000e007f]"
+)
 
 UNTRUSTED_OPEN = "<untrusted_content>"
 UNTRUSTED_CLOSE = "</untrusted_content>"
@@ -84,6 +92,30 @@ def sanitize_untrusted_text(
         _emit_alert(context, before_len, len(cleaned), raw[:64])
     cleaned = _neutralize_untrusted_delimiters(cleaned)
     return cleaned[:max_length]
+
+
+def sanitize_for_terminal(raw: str | None, max_length: int = 1000, *, context: str) -> str:
+    """Return text from outside as one line that is safe to print.
+
+    ``sanitize_untrusted_text`` keeps line breaks, which a transcript needs.
+    On a terminal, a carriage return overwrites the start of the line and a
+    newline can forge a status line, so each run of them becomes a space here.
+    """
+    if not raw or not isinstance(raw, str):
+        return ""
+    return sanitize_untrusted_text(_LINE_BREAKS_RE.sub(" ", raw), max_length, context=context)
+
+
+def print_exception_for_terminal() -> None:
+    """``traceback.print_exc()`` for an error whose text may come from outside.
+
+    Every line gets a mark, so that a line break in the error text cannot start
+    a line that looks like the pipeline's own output. The text is written in one
+    call, so that two videos failing at the same time do not mix their lines.
+    """
+    lines = traceback.format_exc().rstrip("\n").split("\n")
+    text = "".join(f"| {sanitize_for_terminal(line, context='traceback')}\n" for line in lines)
+    sys.stderr.write(text)
 
 
 def wrap_untrusted(content: str) -> str:

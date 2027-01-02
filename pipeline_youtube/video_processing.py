@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import traceback
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -26,7 +25,7 @@ from .resume import (
     _learning_path_for_reviewed_summary,
 )
 from .run_result import VideoRunResult, _strip_frontmatter
-from .sanitize import sanitize_untrusted_text
+from .sanitize import print_exception_for_terminal, sanitize_for_terminal
 from .stages.capture import (
     DEFAULT_RESOLUTION,
     prefetch_video_download,
@@ -185,9 +184,10 @@ def _process_video(
         # fallback_reason embeds external tool output (yt-dlp errors carry ANSI
         # escapes), so sanitize/cap it before echoing — the same untrusted
         # treatment the stats sink applies — to avoid terminal-escape injection.
-        reason = sanitize_untrusted_text(
+        reason = sanitize_for_terminal(
             transcript.fallback_reason, 500, context="transcript.fallback_reason"
         )
+        lang = sanitize_for_terminal(transcript.language, 40, context="transcript.language") or "-"
         # Stage 01b correction is the only paid work Stage 01 does; surface its
         # cost inline like Stage 02/04 (None ⇒ correction disabled, omit it).
         cost_suffix = (
@@ -198,9 +198,7 @@ def _process_video(
         click.echo(
             f" source={transcript.source.value}"
             f" snippets={len(transcript.snippets)}"
-            f" lang={transcript.language or '-'}"
-            + cost_suffix
-            + (f" reason=({reason})" if reason else "")
+            f" lang={lang}" + cost_suffix + (f" reason=({reason})" if reason else "")
         )
 
         if not transcript.snippets:
@@ -281,7 +279,8 @@ def _process_video(
             vault_root=vault_root,
         )
         if capture_result.error and not capture_result.outcomes:
-            click.echo(f" FAILED: {capture_result.error}")
+            error = sanitize_for_terminal(capture_result.error, context="capture.error")
+            click.echo(f" FAILED: {error}")
         else:
             click.echo(
                 f" {capture_result.success_count}/{len(capture_result.ranges)} ranges"
@@ -338,7 +337,7 @@ def _process_video(
             confirmed_terms=transcript.confirmed_terms,
         )
     except Exception as e:
-        traceback.print_exc()
+        print_exception_for_terminal()
         return VideoRunResult(video=video, error=f"{type(e).__name__}: {e}")
 
 
@@ -371,7 +370,7 @@ async def _run_videos_concurrent(
 
     async def _task(i: int, video: VideoMeta) -> VideoRunResult:
         async with sem:
-            safe_title = sanitize_untrusted_text(video.title or "", 300, context="video.title")
+            safe_title = sanitize_for_terminal(video.title, 300, context="video.title")
             click.echo(f"\n[{i}/{len(videos)}] {video.video_id} {safe_title}")
             return await asyncio.to_thread(
                 _process_video,

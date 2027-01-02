@@ -176,6 +176,16 @@ class TestRunStageHandson:
         step1 = (handson / "01_前半を実践.md").read_text(encoding="utf-8")
         assert f"![[{folder}/pyt_vid001_h00.webp]]" in step1
 
+    def test_error_text_is_shown_on_one_plain_line(self, vault: Path, monkeypatch, capsys):
+        hostile = "bad\x1b[31m\x9b2J\rok\nforged"
+        _stub_pipeline(monkeypatch, capture=CaptureResult(ranges=[], error=hostile))
+        transcript = dataclasses.replace(_transcript(), language=hostile, fallback_reason=hostile)
+        monkeypatch.setattr(handson_mod, "run_stage_scripts", lambda *a, **kw: transcript)
+        assert _run(vault).error is None
+        out = capsys.readouterr().out
+        assert "lang=bad[31m2J ok forged reason=(bad[31m2J ok forged)\n" in out
+        assert "SKIPPED: bad[31m2J ok forged\n" in out
+
     def test_every_note_is_plain_for_any_title(self, vault: Path, monkeypatch):
         _stub_pipeline(monkeypatch)
         raw = "T <%* x %> %3C%25 y %25%3E ]] ![[other]] [[ U"

@@ -45,7 +45,7 @@ from ..obsidian import upsert_frontmatter_field
 from ..playlist import VideoMeta
 from ..providers.base import LLMResponse as ClaudeResponse
 from ..providers.registry import invoke_llm as invoke_claude
-from ..sanitize import sanitize_untrusted_text, wrap_untrusted
+from ..sanitize import sanitize_for_terminal, sanitize_untrusted_text, wrap_untrusted
 from ..services.confusables import (
     fold_markdown_mixed_script_confusables,
     fold_mixed_script_confusables,
@@ -352,7 +352,7 @@ def _validate_with_repair(
             "stage 02 summary validation failed (attempt %d/%d): %s — repairing",
             attempt + 1,
             MAX_SUMMARY_REPAIR_RETRIES + 1,
-            last_error,
+            sanitize_for_terminal(last_error, context="stage_02.error"),
         )
         repair = invoke_claude(
             prompt=_build_repair_prompt(video, chunks, transcript_result, last_error),
@@ -367,7 +367,7 @@ def _validate_with_repair(
     _log.error(
         "stage 02 summary validation failed after %d attempt(s) (%s); writing degraded placeholder",
         len(attempts),
-        last_error,
+        sanitize_for_terminal(last_error, context="stage_02.error"),
     )
     return _degraded_body(last_error), None, _aggregate_responses(attempts, model)
 

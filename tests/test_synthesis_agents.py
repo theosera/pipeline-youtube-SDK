@@ -808,6 +808,19 @@ class TestCallAlphaBatched:
         assert len(merged) == 1
         assert merged[0].label == "shared"
 
+    def test_batch_error_is_logged_as_one_plain_line(self, monkeypatch, caplog):
+        def fail(**kw):
+            raise RuntimeError("bad\x1b[31m\x9b2J\rok\nforged")
+
+        monkeypatch.setattr(agents_mod, "invoke_claude", fail)
+        videos = [_video(f"vid{i}", f"t{i}") for i in range(1, 5)]
+        with pytest.raises(SynthesisParseError):
+            call_alpha_batched(videos, ["b"] * 4, batch_size=2, playlist_title="P", cache=_NO_CACHE)
+        assert sorted(caplog.messages) == [
+            "α batch 1/2 failed: bad[31m2J ok forged",
+            "α batch 2/2 failed: bad[31m2J ok forged",
+        ]
+
     def test_all_batches_failing_raises(self, monkeypatch):
         monkeypatch.setattr(agents_mod, "invoke_claude", lambda **kw: _fake_response("bad"))
 
