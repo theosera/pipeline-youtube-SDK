@@ -120,7 +120,7 @@ def generate_step_body(
         if attempt == 1:
             attempt_prompt = (
                 "前回の出力は要件を満たしませんでした。\n"
-                f"検出された問題: {last_error}\n"
+                f"検出された問題:\n{wrap_untrusted(last_error)}\n"
                 "`## ゴール` と `## 手順` の見出しを必ず含む body_markdown を持つ JSON のみを"
                 "再出力してください。\n\n"
                 f"{prompt}"
@@ -202,22 +202,23 @@ def _build_step_prompt(
     filler_words: tuple[str, ...] | None,
 ) -> str:
     safe_title = sanitize_untrusted_text(video.title or "(no title)", 200, context="handson.title")
-    lines = [
+    plan_lines = [
         f"動画タイトル: {safe_title}",
-        (
-            f"ステップ {step.index}: {step.label}\n"
-            f"時間範囲: {fmt_hms(step.start_sec)}〜{fmt_hms(step.end_sec)}"
-            f" ({step.start_sec}〜{step.end_sec}秒)\n"
-            f"ゴール: {step.goal}"
-        ),
+        f"ステップ {step.index}: {step.label}",
+        f"ゴール: {step.goal}",
     ]
-    neighbors = []
     if prev_label:
-        neighbors.append(f"前のステップ: {prev_label}")
+        plan_lines.append(f"前のステップ: {prev_label}")
     if next_label:
-        neighbors.append(f"次のステップ: {next_label}")
-    if neighbors:
-        lines.append("\n".join(neighbors))
+        plan_lines.append(f"次のステップ: {next_label}")
+    lines = [
+        (
+            f"ステップ {step.index} の本文を書いてください。\n"
+            f"時間範囲: {fmt_hms(step.start_sec)}〜{fmt_hms(step.end_sec)}"
+            f" ({step.start_sec}〜{step.end_sec}秒)"
+        ),
+        "ステップ計画:\n" + wrap_untrusted("\n".join(plan_lines)),
+    ]
 
     if assigned_insights:
         ins_lines = [
@@ -298,7 +299,7 @@ def _build_moc_prompt(
     step_links: dict[int, str],
 ) -> str:
     safe_title = sanitize_untrusted_text(video.title or "(no title)", 200, context="handson.title")
-    lines = [f"動画タイトル: {safe_title}"]
+    lines = [f"動画タイトル:\n{wrap_untrusted(safe_title)}"]
 
     goal_by_index = {s.index: s.goal for s in plan.steps}
     step_lines = [
