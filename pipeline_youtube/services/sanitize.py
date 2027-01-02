@@ -36,8 +36,10 @@ _LINE_BREAKS_RE = re.compile(r"[\t\n\r]+")
 
 # Zero-width and invisible Unicode: ZWSP, ZWNJ, ZWJ, LRM, RLM, LS, PS,
 # various directional marks and isolates, word joiner, BOM, interlinear
-# annotations.
-_ZERO_WIDTH_RE = re.compile(r"[\u061c\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff\ufff9-\ufffb]")
+# annotations, and the tag characters, which spell ASCII text that is not shown.
+_ZERO_WIDTH_RE = re.compile(
+    r"[\u061c\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff\ufff9-\ufffb\U000e0000-\U000e007f]"
+)
 
 UNTRUSTED_OPEN = "<untrusted_content>"
 UNTRUSTED_CLOSE = "</untrusted_content>"

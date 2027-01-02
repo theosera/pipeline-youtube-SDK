@@ -73,11 +73,16 @@ class TestSanitizeForTerminal:
 
 
 class TestSanitizeUntrustedText:
-    @pytest.mark.parametrize("code", [0x80, 0x85, 0x9B, 0x9D, 0x9F, 0x061C, 0x2066, 0x2069])
-    def test_8_bit_controls_and_bidi_marks_are_removed(self, code):
+    @pytest.mark.parametrize(
+        "code",
+        [0x80, 0x85, 0x9B, 0x9D, 0x9F, 0x061C, 0x2066, 0x2069, 0xE0001, 0xE0020, 0xE007F],
+    )
+    def test_8_bit_controls_and_hidden_marks_are_removed(self, code):
         assert sanitize_untrusted_text(f"a{chr(code)}b", 10) == "ab"
 
-    @pytest.mark.parametrize("text", ["a\tb\nc", "a\r\nb", "\u00a0\u00e9", "\u3000題"])
+    @pytest.mark.parametrize(
+        "text", ["a\tb\nc", "a\r\nb", "\u00a0\u00e9", "\u3000題", "葛\U000e0100", "\u2764\ufe0f"]
+    )
     def test_text_for_the_model_is_unchanged(self, text):
         assert sanitize_untrusted_text(text, 10) == text
 
