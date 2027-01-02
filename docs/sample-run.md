@@ -48,14 +48,14 @@ run_time: 2026-04-16T19:32:07
 succeeded: 3/3
 
 === Stage 05 Synthesis (Agent Teams) ===
-MOC:       /Users/you/Obsidian Vault/Permanent Note/08_YouTube学習/05_Synthesis/2026-04-16 1932 Agent Teams 実践/00_MOC.md
+MOC:       /Users/you/Obsidian Vault/Permanent Note/08_YouTube学習/05_Synthesis/2026-04-16-1932 Agent Teams 実践/00_MOC.md
 chapters:  5
   - 01_Agent Teams の基礎概念.md
   - 02_ハーネスエンジニアリング.md
   - 03_コンテキスト管理戦略.md
   - 04_α_β_leader の役割分担.md
   - 05_実践パターンと落とし穴.md
-meta:      /Users/you/Obsidian Vault/Permanent Note/08_YouTube学習/05_Synthesis/2026-04-16 1932 Agent Teams 実践/_meta/duplicate_score.json
+meta:      /Users/you/Obsidian Vault/Permanent Note/08_YouTube学習/05_Synthesis/2026-04-16-1932 Agent Teams 実践/_meta/duplicate_score.json
 tokens:    in=47821 out=11302 cache_read=95200 cache_create=26100
 cost:      $0.412
 duration:  73.4s
@@ -168,7 +168,7 @@ uv run python -m pipeline_youtube.main \
 [stop-after-capture] Phase 1 complete. Review 02_Summary.md, set `reviewed: true`, then re-run with --resume-reviewed.
 ```
 
-この間に Obsidian で `02_Summary_Processing_Unit/.../.md` を開き、校閲済み動画の frontmatter に `reviewed: "true"` をセットする。
+この間に Obsidian で `02_Summary_Processing_Unit/.../.md` を開き、校閲済み動画の frontmatter の `reviewed` を `true` に替える。
 
 ### Phase 3: reviewed:true だけ Stage 04〜05 を走らせる
 
@@ -181,15 +181,14 @@ uv run python -m pipeline_youtube.main \
 ```
   [skip] xyz456ABC01: reviewed='false'
 
-[1/3] _h3decBW12Q Agent Teams とは何か
+[1/2] _h3decBW12Q Agent Teams とは何か
   [04] learning (model=sonnet)... in=12034 out=4211 cost=$0.045
 
-[3/3] kJ9mXpqRsT2 α/β/leader 設計パターン
+[2/2] kJ9mXpqRsT2 α/β/leader 設計パターン
   [04] learning (model=sonnet)... in=14800 out=4902 cost=$0.053
 
 === Video processing summary ===
-succeeded: 2/3
-  SKIP xyz456ABC01: reviewed='false'
+succeeded: 2/2
 
 === Stage 05 Synthesis (Agent Teams) ===
 [skip] only 2 videos succeeded (< 3), stage 05 skipped

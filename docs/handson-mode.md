@@ -47,7 +47,7 @@ cp config.handson.example.json config.handson.json   # vault_root を設定
 # 実行 (単一動画 URL 必須。playlist URL は UsageError)
 uv run python -m pipeline_youtube.main "https://www.youtube.com/watch?v=<VIDEO_ID>" --handson
 
-# 経路確認のみ (書き込みなし)
+# 書き込みなしの確かめ (LLM は本番と同じように呼ぶので、クラウド API なら課金される)
 uv run python -m pipeline_youtube.main "https://www.youtube.com/watch?v=<VIDEO_ID>" --handson --dry-run
 ```
 
