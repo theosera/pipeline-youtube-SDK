@@ -187,6 +187,7 @@ def _process_video(
         reason = sanitize_for_terminal(
             transcript.fallback_reason, 500, context="transcript.fallback_reason"
         )
+        lang = sanitize_for_terminal(transcript.language, 40, context="transcript.language") or "-"
         # Stage 01b correction is the only paid work Stage 01 does; surface its
         # cost inline like Stage 02/04 (None ⇒ correction disabled, omit it).
         cost_suffix = (
@@ -197,9 +198,7 @@ def _process_video(
         click.echo(
             f" source={transcript.source.value}"
             f" snippets={len(transcript.snippets)}"
-            f" lang={transcript.language or '-'}"
-            + cost_suffix
-            + (f" reason=({reason})" if reason else "")
+            f" lang={lang}" + cost_suffix + (f" reason=({reason})" if reason else "")
         )
 
         if not transcript.snippets:

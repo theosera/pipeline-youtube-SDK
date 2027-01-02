@@ -226,10 +226,11 @@ def _run(
     reason = sanitize_for_terminal(
         transcript.fallback_reason, 500, context="transcript.fallback_reason"
     )
+    lang = sanitize_for_terminal(transcript.language, 40, context="transcript.language") or "-"
     click.echo(
         f" source={transcript.source.value}"
         f" snippets={len(transcript.snippets)}"
-        f" lang={transcript.language or '-'}" + (f" reason=({reason})" if reason else "")
+        f" lang={lang}" + (f" reason=({reason})" if reason else "")
     )
     if not transcript.snippets:
         return HandsonStageResult(scripts_path=scripts_path, error="no_transcript_snippets")

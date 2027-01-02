@@ -179,11 +179,11 @@ class TestRunStageHandson:
     def test_error_text_is_shown_on_one_plain_line(self, vault: Path, monkeypatch, capsys):
         hostile = "bad\x1b[31m\x9b2J\rok\nforged"
         _stub_pipeline(monkeypatch, capture=CaptureResult(ranges=[], error=hostile))
-        transcript = dataclasses.replace(_transcript(), fallback_reason=hostile)
+        transcript = dataclasses.replace(_transcript(), language=hostile, fallback_reason=hostile)
         monkeypatch.setattr(handson_mod, "run_stage_scripts", lambda *a, **kw: transcript)
         assert _run(vault).error is None
         out = capsys.readouterr().out
-        assert "reason=(bad[31m2J ok forged)\n" in out
+        assert "lang=bad[31m2J ok forged reason=(bad[31m2J ok forged)\n" in out
         assert "SKIPPED: bad[31m2J ok forged\n" in out
 
     def test_every_note_is_plain_for_any_title(self, vault: Path, monkeypatch):

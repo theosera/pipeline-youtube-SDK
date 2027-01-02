@@ -123,7 +123,7 @@ def _transcript(**kw):
 
 def _process_video(tmp_path: Path, monkeypatch, *, capture, reason=None) -> VideoRunResult:
     transcript = _transcript()
-    transcript.fallback_reason = reason
+    transcript.fallback_reason = transcript.language = reason
     response = SimpleNamespace(
         input_tokens=1, output_tokens=1, total_cost_usd=0.0, model="m", text="x"
     )
@@ -163,7 +163,7 @@ def test_video_transcript_and_capture_errors(shown, tmp_path, monkeypatch):
         capture=lambda *a, **k: CaptureResult(ranges=[], error=HOSTILE),
     )
     text = shown()
-    assert f"reason=({SAFE})" in text
+    assert f"lang={SAFE} reason=({SAFE})" in text
     assert f"FAILED: {SAFE}\n" in text
 
 
