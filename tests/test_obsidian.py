@@ -165,8 +165,8 @@ class TestEscapeYaml:
     def test_cr_removed(self):
         assert _escape_yaml("a\rb") == "ab"
 
-    def test_yaml_separator_neutralized(self):
-        assert _escape_yaml("foo---bar") == "foo\\-\\-\\-bar"
+    def test_yaml_separator_is_kept(self):
+        assert _escape_yaml("foo---bar") == "foo---bar"
 
     @pytest.mark.parametrize(
         ("raw", "expected"),

@@ -133,6 +133,9 @@ def _escape_yaml(s: str | None) -> str:
     whatever reads the note afterwards: template delimiters are separated with a
     space. Each half is handled on its own, because the note body follows in the
     same file, and last, because dropping ``\\r`` can bring two halves together.
+
+    ``---`` is kept as is: it only closes the frontmatter at the start of a line,
+    and a value never starts one (newlines become spaces, inside the quotes).
     """
     if not s:
         return ""
@@ -141,7 +144,6 @@ def _escape_yaml(s: str | None) -> str:
         .replace('"', '\\"')
         .replace("\n", " ")
         .replace("\r", "")
-        .replace("---", "\\-\\-\\-")
         .replace("<%", "< %")
         .replace("%>", "% >")
     )
@@ -268,7 +270,7 @@ def upsert_frontmatter_field(md_text: str, key: str, value: str) -> str:
     line = _FRONTMATTER_FIELD_TEMPLATE.format(key=key, value=_escape_yaml(safe_value))
     existing = re.compile(rf"^{re.escape(key)}:.*$", re.MULTILINE)
     if existing.search(head):
-        head = existing.sub(line, head, count=1)
+        head = existing.sub(lambda _match: line, head, count=1)
     else:
         head = head.rstrip("\n") + "\n" + line + "\n"
     return head + tail
