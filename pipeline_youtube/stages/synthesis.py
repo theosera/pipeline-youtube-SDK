@@ -287,6 +287,16 @@ def _align_chapter_wikilink_targets(text: str, chapters: list[SynthesisChapterBo
     return map_wikilink_targets(text, rewrites.get)
 
 
+def _new_held_dir(playlist_dir: Path, run_time: datetime) -> Path:
+    """Return a folder that no earlier run used (`--run-timestamp` can repeat a time)."""
+    base = playlist_dir / META_SUBDIR / HELD_SUBDIR / run_time.strftime("%Y-%m-%d-%H%M%S")
+    candidate, n = base, 2
+    while candidate.exists():
+        candidate = base.with_name(f"{base.name}-{n}")
+        n += 1
+    return candidate
+
+
 def _write_notes(
     leader_output: LeaderOutput,
     target_dir: Path,
@@ -638,10 +648,9 @@ def run_stage_synthesis(
     if revision_error is not None:
         # Keep the notes of an earlier run as they are, and do not lose the
         # output that the reviewer read.
-        held_name = run_time.strftime("%Y-%m-%d-%H%M%S")
-        notes_dir = playlist_dir / META_SUBDIR / HELD_SUBDIR / held_name
+        notes_dir = _new_held_dir(playlist_dir, run_time)
         revision_error += (
-            f"; the output before the review is in {META_SUBDIR}/{HELD_SUBDIR}/{held_name}"
+            f"; the output before the review is in {META_SUBDIR}/{HELD_SUBDIR}/{notes_dir.name}"
         )
     moc_path, chapter_paths = _write_notes(
         leader_output,

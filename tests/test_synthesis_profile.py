@@ -484,6 +484,24 @@ class TestOutputWithoutChapters:
         assert set(after) - set(before) == {f"{held}/00_MOC.md", f"{held}/01_Chapter A.md"}
         assert "text the reviewer read" in after[f"{held}/01_Chapter A.md"].decode()
 
+    def test_a_second_stop_keeps_the_first_held_folder(self, vault, monkeypatch):
+        # `--run-timestamp` can give two runs the same time.
+        errors = []
+        for text in ("first run", "second run"):
+            first = json.loads(LEADER_OUT)
+            first["chapters"][0]["body_markdown"] = text
+            _queue_invoke(
+                monkeypatch,
+                [ALPHA_OUT, BETA_OUT, json.dumps(first), REVIEWER_FIX, self.NO_CHAPTERS],
+            )
+            errors.append(self._run(vault, datetime(2026, 4, 15, 10), profile="full").error)
+        held = next(vault.rglob("held"))
+        names = ["2026-04-15-100000", "2026-04-15-100000-2"]
+        assert sorted(p.name for p in held.iterdir()) == names
+        for name, text, error in zip(names, ("first run", "second run"), errors, strict=True):
+            assert text in (held / name / "01_Chapter A.md").read_text(encoding="utf-8")
+            assert error.endswith(f"_meta/held/{name}")
+
     def test_dry_run_reports_it_and_writes_nothing(self, vault, monkeypatch):
         _queue_invoke(
             monkeypatch, [ALPHA_OUT, BETA_OUT, LEADER_OUT, REVIEWER_FIX, self.NO_CHAPTERS]
