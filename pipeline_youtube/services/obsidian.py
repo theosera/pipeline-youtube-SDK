@@ -113,6 +113,65 @@ def format_playlist_folder_name(dt: datetime, playlist_title: str | None) -> str
     return f"{date_str}-{time_str}"
 
 
+# Playlist folders are named "YYYY-MM-DD-HHmm <title>" (legacy runs omit HHmm).
+# The match covers the date (and time when present); the rest is the title.
+#
+# The trailing lookahead is what makes this a *prefix* rather than a substring:
+# without it `2026-04-18testlist` matches, and `playlist_folder_title` then reports
+# "testlist" for a directory the pipeline never created.
+_DATED_FOLDER_RE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:-(\d{4}))?(?=\s|$)")
+
+
+def _dated_folder_match(folder_name: str) -> re.Match[str] | None:
+    """Match a pipeline-created folder prefix, or None when the name is not one.
+
+    The regex only fixes the *shape*; a folder called ``2026-00-00 testlist``
+    still matches it and sorts before today, so it would reach the earlier-day
+    tier. Parsing the captured date and time is what rejects that.
+    """
+    match = _DATED_FOLDER_RE.match(folder_name)
+    if match is None:
+        return None
+    try:
+        datetime.strptime(match.group(1), "%Y-%m-%d")
+        if match.group(2) is not None:
+            datetime.strptime(match.group(2), "%H%M")
+    except ValueError:
+        return None
+    return match
+
+
+def playlist_folder_title(folder_name: str) -> str:
+    """Return a playlist folder's sanitized title, without its date prefix.
+
+    Folder names are ``YYYY-MM-DD-HHmm <title>``; runs from before the HHmm fix
+    use ``YYYY-MM-DD <title>``. Anything else yields ``""``. Sanitizing keeps
+    this comparable with ``playlist_title_needles`` even when the folder on disk
+    predates the concealment defenses.
+    """
+    match = _dated_folder_match(folder_name)
+    if match is None:
+        return ""
+    return sanitize_title_for_filename(folder_name[match.end() :])
+
+
+def playlist_title_needles(playlist_title: str | None) -> frozenset[str]:
+    """The ``playlist_folder_title`` values of this playlist's folders.
+
+    A lookup must compare for equality. A folder whose title merely contains
+    this one belongs to another playlist ("AI" and "AI Agents"), and using it
+    overwrites that playlist's notes. An empty set means the title has nothing
+    to compare: the lookup must then accept no folder.
+
+    There is a second value only when the title holds whitespace that
+    ``sanitize_title_for_filename`` deletes as invisible, such as U+2028. Runs
+    from before the concealment defenses turned it into a space instead.
+    """
+    title = _strip_playlist_category_prefix(playlist_title)
+    spaced = _WHITESPACE_RE.sub(" ", title)
+    return frozenset({sanitize_title_for_filename(t) for t in (title, spaced)} - {""})
+
+
 def resolve_unique_path(folder: Path, base_name: str, ext: str = ".md") -> Path:
     """Find an unused file path under `folder`; append -2, -3, ... on collision."""
     candidate = folder / f"{base_name}{ext}"
