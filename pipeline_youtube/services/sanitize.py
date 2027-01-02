@@ -74,9 +74,7 @@ def sanitize_untrusted_text(
     if not raw or not isinstance(raw, str):
         return ""
     before_len = len(raw)
-    cleaned = _CONTROL_CHARS_RE.sub("", raw)
-    cleaned = _ZERO_WIDTH_RE.sub("", cleaned)
-    cleaned = cleaned.replace("\x00", "")
+    cleaned = _strip_hidden_chars(raw)
     # Measure the removal metric from stripping only. Delimiter neutralization
     # below escapes (expands) text rather than removing it, so doing it first
     # would shrink — or negate — `removed` and mask the >=5-removed injection
@@ -89,13 +87,23 @@ def sanitize_untrusted_text(
 
 
 def wrap_untrusted(content: str) -> str:
-    """Wrap sanitized content in <untrusted_content> delimiter for AI prompts.
+    """Wrap content in <untrusted_content> delimiter for AI prompts.
 
     The prompt-side system policy must explicitly instruct the model to
     treat anything inside these tags as data, not instructions.
+
+    Hidden characters are removed first, so that a delimiter split by one of
+    them is still found and escaped. Callers that hold uploader text should
+    run ``sanitize_untrusted_text`` as well: it caps the length and records
+    the alert, which this function does not.
     """
-    safe_content = _neutralize_untrusted_delimiters(content)
+    safe_content = _neutralize_untrusted_delimiters(_strip_hidden_chars(content))
     return f"{UNTRUSTED_OPEN}\n{safe_content}\n{UNTRUSTED_CLOSE}"
+
+
+def _strip_hidden_chars(text: str) -> str:
+    """Remove control and zero-width characters; keep tabs and newlines."""
+    return _ZERO_WIDTH_RE.sub("", _CONTROL_CHARS_RE.sub("", text))
 
 
 def _neutralize_untrusted_delimiters(content: str) -> str:

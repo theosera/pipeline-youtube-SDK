@@ -349,8 +349,8 @@ def _build_segment_prompt(
     """Build the classifier user prompt: meta + chapter hints + transcript."""
     safe_title = sanitize_untrusted_text(video.title or "(no title)", 200, context="handson.title")
     lines = [
-        f"動画タイトル: {safe_title}",
         f"動画の長さ: {duration} 秒 ({fmt_hms(duration)})",
+        f"動画タイトル:\n{wrap_untrusted(safe_title)}",
     ]
 
     if chapters:
@@ -359,12 +359,15 @@ def _build_segment_prompt(
             safe = sanitize_untrusted_text(ch.title, 100, context="handson.chapter")
             hint_lines.append(f"[{int(ch.start_seconds)}] {safe}")
         hint_block = "\n".join(hint_lines)[:_MAX_CHAPTERS_HINT_CHARS]
-        lines.append(f"動画の宣言チャプター (ヒント):\n{hint_block}")
+        lines.append(f"動画の宣言チャプター (ヒント):\n{wrap_untrusted(hint_block)}")
 
     transcript_lines = [f"[{chunk.start_int}] {chunk.text}" for chunk in chunks]
-    transcript_block = "\n".join(transcript_lines)
-    if len(transcript_block) > _MAX_TRANSCRIPT_CHARS:
-        transcript_block = transcript_block[:_MAX_TRANSCRIPT_CHARS] + "\n(以降省略)"
+    raw_transcript = "\n".join(transcript_lines)
+    transcript_block = sanitize_untrusted_text(
+        raw_transcript, _MAX_TRANSCRIPT_CHARS, context="handson.transcript"
+    )
+    if len(raw_transcript) > _MAX_TRANSCRIPT_CHARS:
+        transcript_block += "\n(以降省略)"
 
     lines.append(f"文字起こし:\n{wrap_untrusted(transcript_block)}")
     return "\n\n".join(lines)
