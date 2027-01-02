@@ -53,6 +53,7 @@ LEARNING_SYSTEM_PROMPT = """あなたは YouTube 動画の要約と画像キャ�
 1. **要約 md** — stage 02 の出力 (全体サマリ + 要点タイムライン)
 2. **キャプチャ md** — stage 03 の出力 (生の md、参考用)
 3. **画像マッピングテーブル** — `[タイムスタンプ範囲, 画像ファイル名]` の対応表。**画像選択はこのテーブルからのみ**行うこと
+4. **動画タイトル** — 何の動画かを知るための情報
 
 ## 出力フォーマット
 
@@ -284,13 +285,17 @@ def _build_prompt(
     safe_capture = sanitize_untrusted_text(
         capture_body, _MAX_INPUT_CHARS // 2, context="learning.capture_body"
     )
+    # The folder name in each row comes from the playlist title, so the table is
+    # data too. The model still copies file names from it character by character.
     mapping_table = _format_mapping_table(mappings)
 
     return (
-        f"以下は動画「{safe_title}」の stage 02/03 出力と画像マッピングテーブルです。"
+        "以下は 1 本の動画の stage 02/03 出力と画像マッピングテーブルです。"
         "上記のルールに従って stage 04 の learning md 本文を生成してください。\n\n"
-        "## 画像マッピングテーブル (このテーブルからのみ画像を選ぶこと)\n\n"
-        f"{mapping_table}\n\n"
+        "## 動画タイトル\n"
+        f"{wrap_untrusted(safe_title)}\n\n"
+        "## 画像マッピングテーブル (このテーブルからのみ画像を選ぶこと)\n"
+        f"{wrap_untrusted(mapping_table)}\n\n"
         "## 要約 md\n"
         f"{wrap_untrusted(safe_summary)}\n\n"
         "## キャプチャ md (参考、構造確認用)\n"

@@ -246,8 +246,8 @@ def _build_plan_prompt(
     """Build the planner user prompt: meta + lecture spans + insight roster."""
     safe_title = sanitize_untrusted_text(video.title or "(no title)", 200, context="handson.title")
     lines = [
-        f"動画タイトル: {safe_title}",
         f"動画の長さ: {duration} 秒 ({fmt_hms(duration)})",
+        f"動画タイトル:\n{wrap_untrusted(safe_title)}",
     ]
 
     if chapters:
@@ -255,7 +255,8 @@ def _build_plan_prompt(
         for ch in chapters:
             safe = sanitize_untrusted_text(ch.title, 100, context="handson.chapter")
             hint_lines.append(f"[{int(ch.start_seconds)}] {safe}")
-        lines.append("動画の宣言チャプター (ヒント):\n" + "\n".join(hint_lines)[:2_000])
+        hint_block = "\n".join(hint_lines)[:2_000]
+        lines.append(f"動画の宣言チャプター (ヒント):\n{wrap_untrusted(hint_block)}")
 
     seg_lines = [
         f"[{s.start_sec}〜{s.end_sec}秒] ({fmt_hms(s.start_sec)}〜{fmt_hms(s.end_sec)}) {s.summary}"
