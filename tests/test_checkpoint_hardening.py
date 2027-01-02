@@ -110,6 +110,46 @@ class TestLayer3UrlIntegrity:
         )
         assert extract_trusted_video_id(data) is None
 
+    def test_rejects_url_whose_own_id_differs_from_an_embedded_match(self):
+        """The ID the URL names is compared, not any text that contains it."""
+        other = "xxxxxxxxxxx"
+        for url in (
+            f"https://www.youtube.com/watch?v={other}&x=v={_VALID}",
+            f"https://www.youtube.com/watch?v={other}&next=/{_VALID}",
+            f"https://www.youtube.com/watch?v={other}#v={_VALID}",
+            f"https://www.youtube.com/watch?v={other}&v={_VALID}",
+            f"https://www.youtube.com/watch?v={_VALID}x",
+            f"https://www.youtube.com/watch?rev={_VALID}",
+            f"https://www.youtube.com/watch/{_VALID}",
+            f"https://youtu.be/{other}/{_VALID}",
+            f"https://youtu.be/{_VALID}x",
+            f"https://www.youtube.com/shorts/{other}?v={_VALID}",
+            f"https://example.com/watch?v={_VALID}",
+            f"https://www.youtube.com@example.com/watch?v={_VALID}",
+        ):
+            data = _fm(f'URL: "{url}"', f'video_id: "{_VALID}"')
+            assert extract_trusted_video_id(data) is None, url
+
+    def test_accepts_the_listed_url_forms(self):
+        for url in (
+            f"https://www.youtube.com/watch?v={_VALID}",
+            f"http://youtube.com/watch?v={_VALID}",
+            f"https://m.youtube.com/watch?v={_VALID}&t=90",
+            f"https://www.youtube.com/watch?list=PLabc&v={_VALID}",
+            f"https://www.youtube.com/watch?v={_VALID}#notes",
+            f"https://youtu.be/{_VALID}?t=90",
+            f"https://youtu.be/{_VALID}/",
+            f"https://www.youtube.com/shorts/{_VALID}",
+            f"https://www.youtube.com/live/{_VALID}?feature=share",
+            f"https://www.youtube.com/embed/{_VALID}",
+        ):
+            data = _fm(f'URL: "{url}"', f'video_id: "{_VALID}"')
+            assert extract_trusted_video_id(data) == _VALID, url
+
+    def test_unparsable_url_is_rejected_without_raising(self):
+        data = _fm(f'URL: "https://[youtu.be/{_VALID}"', f'video_id: "{_VALID}"')
+        assert extract_trusted_video_id(data) is None
+
     def test_accepts_when_url_field_absent(self):
         """URL cross-check is conditional — missing URL still accepted."""
         data = _fm(

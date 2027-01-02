@@ -23,7 +23,8 @@ three defensive layers before accepting a checkpoint marker:
      (11 chars from `[A-Za-z0-9_-]`). Arbitrary strings, partial IDs,
      and path-like values are rejected.
   3. If a `URL:` field is also present in the frontmatter, enforces
-     that it references the same video_id (integrity cross-check).
+     that it names the same video_id (integrity cross-check). The ID is
+     taken from the parsed URL and compared whole, never searched for as text.
 
 Quoting is deliberately *not* one of those layers. A field may be written
 `video_id: "abc"` or `video_id: abc`; layer 2 validates the value either way.
@@ -46,6 +47,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 from ..obsidian import format_playlist_folder_name, sanitize_title_for_filename
 from ..pipeline import LEARNING_BASE, LEGACY_LEARNING_DIR, UNIT_DIRS
@@ -53,6 +55,13 @@ from .path_safety import ensure_safe_path
 
 # YouTube video IDs are always 11 chars from [A-Za-z0-9_-].
 _YT_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+# The URL forms that name one video: `/watch?v=<id>`, `youtu.be/<id>` and the
+# path forms below. Anything else names no video for the cross-check.
+_YT_HOSTS = frozenset({"www.youtube.com", "youtube.com", "m.youtube.com"})
+_YT_SHORT_HOST = "youtu.be"
+_YT_ID_PATH_RE = re.compile(r"/(?:shorts|live|embed)/([^/]+)/?")
+_YT_SHORT_PATH_RE = re.compile(r"/([^/]+)/?")
 
 # Match a YAML frontmatter block that opens the file: `---\n...\n---`.
 _FRONTMATTER_BLOCK_RE = re.compile(r"^---\s*\n(.*?)\n---\s*(?:\n|$)", re.DOTALL)
@@ -79,6 +88,27 @@ def _field_value(match: re.Match[str] | None) -> str | None:
     return (quoted if quoted is not None else bare).strip()
 
 
+def _video_id_in_url(url: str) -> str | None:
+    """The video ID a YouTube URL names, or None when it names none or several."""
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https"):
+        return None
+    host = parsed.netloc.lower()
+    if host == _YT_SHORT_HOST:
+        match = _YT_SHORT_PATH_RE.fullmatch(parsed.path)
+        return match.group(1) if match else None
+    if host not in _YT_HOSTS:
+        return None
+    if parsed.path in ("/watch", "/watch/"):
+        ids = parse_qs(parsed.query).get("v", [])
+        return ids[0] if len(ids) == 1 else None
+    match = _YT_ID_PATH_RE.fullmatch(parsed.path)
+    return match.group(1) if match else None
+
+
 def extract_trusted_video_id(md_bytes: bytes) -> str | None:
     """Extract a validated video_id from a pipeline-produced md file.
 
@@ -103,9 +133,9 @@ def extract_trusted_video_id(md_bytes: bytes) -> str | None:
     if _YT_VIDEO_ID_RE.match(video_id) is None:
         return None
 
-    # Integrity cross-check: if URL is present, it must embed the same video_id.
+    # Integrity cross-check: if URL is present, it must name the same video_id.
     url = _field_value(_URL_LINE_RE.search(block))
-    if url is not None and f"v={video_id}" not in url and f"/{video_id}" not in url:
+    if url is not None and _video_id_in_url(url) != video_id:
         return None
 
     return video_id
