@@ -6,6 +6,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
+import click
 import pytest
 
 from pipeline_youtube import video_processing as vp_mod
@@ -629,11 +630,10 @@ class TestResumeReviewedProcessing:
             "2026-04-17-2100 testlist",
         ]
 
-    def test_historical_folders_need_an_exact_title(self, tmp_path: Path):
-        # Substring matching is safe within one day (the run just made those
-        # folders) but across all history it would admit a *different* playlist
-        # whose title merely contains this one — and if that run covered the
-        # same video, Phase 3 would consume its artifacts.
+    def test_folders_need_an_exact_title_on_every_day(self, tmp_path: Path):
+        # A folder whose title merely contains this one belongs to a *different*
+        # playlist — and if that run covered the same video, Phase 3 would
+        # consume its notes and write into its folder.
         base = tmp_path / LEARNING_BASE / UNIT_DIRS["summary"]
         for name in (
             "2026-04-17-0900 testlist Advanced",
@@ -646,9 +646,6 @@ class TestResumeReviewedProcessing:
 
         assert [c.name for c in candidates] == [
             "2026-04-18-1200 testlist",
-            # Same day keeps the substring rule, so the Advanced folder stays.
-            "2026-04-18-0800 testlist Advanced",
-            # Earlier days require an exact title, so only the plain one is kept.
             "2026-04-17-2100 testlist",
         ]
 
@@ -669,6 +666,17 @@ class TestResumeReviewedProcessing:
 
         assert [c.name for c in candidates] == ["2026-04-18-1200 testlist"]
 
+    @pytest.mark.parametrize("title", ["???", "/", chr(0x200B)])
+    def test_title_with_nothing_to_compare_gets_no_other_folder(self, tmp_path: Path, title: str):
+        # Folders without a title, or without a date, also compare as "".
+        base = tmp_path / LEARNING_BASE / UNIT_DIRS["summary"]
+        for name in ("2026-04-18-0800", "2026-04-17-0800", "2026-04-18testlist"):
+            (base / name).mkdir(parents=True, exist_ok=True)
+
+        candidates = list(_unit_folder_candidates(base, title, datetime(2026, 4, 18, 12, 0)))
+
+        assert [c.name for c in candidates] == ["2026-04-18-1200"]
+
     def test_legacy_folder_without_hhmm_still_matches_exactly(self, tmp_path: Path):
         base = tmp_path / LEARNING_BASE / UNIT_DIRS["summary"]
         (base / "2026-04-17 testlist").mkdir(parents=True, exist_ok=True)
@@ -682,18 +690,35 @@ class TestResumeReviewedProcessing:
 
     def test_legacy_folder_with_an_invisible_char_is_reachable(self, tmp_path: Path):
         # Folders written before the concealment defenses can hold a zero-width
-        # char inside the title. `_folder_title` sanitizes for exactly this, but
-        # a raw substring pre-filter would reject the folder before it ran.
+        # char inside the title. `playlist_folder_title` sanitizes for this.
         zwsp = chr(0x200B)
         base = tmp_path / LEARNING_BASE / UNIT_DIRS["summary"]
-        (base / f"2026-04-17-2100 test{zwsp}list").mkdir(parents=True, exist_ok=True)
+        names = [f"2026-04-18-0800 test{zwsp}list", f"2026-04-17-2100 test{zwsp}list"]
+        for name in names:
+            (base / name).mkdir(parents=True, exist_ok=True)
 
         candidates = list(_unit_folder_candidates(base, "testlist", datetime(2026, 4, 18, 9, 0)))
 
-        assert [c.name for c in candidates] == [
-            "2026-04-18-0900 testlist",
-            f"2026-04-17-2100 test{zwsp}list",
+        assert [c.name for c in candidates] == ["2026-04-18-0900 testlist", *names]
+
+    @pytest.mark.parametrize("code", [0x0B, 0x1C, 0x85, 0x2028, 0x2029])
+    def test_folder_named_when_hidden_whitespace_became_a_space(self, tmp_path: Path, code: int):
+        # Such a character is deleted from names today; older runs wrote a space.
+        base = tmp_path / LEARNING_BASE / UNIT_DIRS["summary"]
+        names = [
+            "2026-04-18-0800 Team Alpha",
+            "2026-04-17-0900 TeamAlpha",
+            "2026-04-17-0800 Team Alpha",
         ]
+        for name in (*names, "2026-04-18-0900 Team Alpha 2"):
+            (base / name).mkdir(parents=True, exist_ok=True)
+        now = datetime(2026, 4, 18, 12, 0)
+
+        found = list(_unit_folder_candidates(base, f"Team{chr(code)}Alpha", now))
+        plain = list(_unit_folder_candidates(base, "TeamAlpha", now))
+
+        assert [c.name for c in found] == ["2026-04-18-1200 TeamAlpha", *names]
+        assert [c.name for c in plain] == ["2026-04-18-1200 TeamAlpha", names[1]]
 
     def test_reviewed_summary_from_a_previous_day_is_found(self, tmp_path: Path):
         base = tmp_path / LEARNING_BASE / UNIT_DIRS["summary"]
@@ -720,3 +745,66 @@ class TestResumeReviewedProcessing:
             _VID_A, "testlist", datetime(2026, 4, 18, 9, 0), vault_root=tmp_path
         )
         assert found == yesterday / "a.md"
+
+
+class TestSimilarPlaylistTitles:
+    """ "testlist" must not use the notes of "testlist Advanced" from the same day."""
+
+    NOW = datetime(2026, 4, 18, 12, 0)
+    OTHER = "2026-04-18-1000 testlist Advanced"
+
+    def test_reviewed_summary_of_the_other_playlist_is_not_used(self, tmp_path: Path):
+        base = tmp_path / LEARNING_BASE / UNIT_DIRS["summary"]
+        _write_summary(base / self.OTHER / "a.md", _VID_A, "true")
+        own = base / "2026-04-18-0800 testlist" / "a.md"
+
+        def find() -> Path | None:
+            return _find_reviewed_summary_md(_VID_A, "testlist", self.NOW, vault_root=tmp_path)
+
+        assert find() is None
+        _write_summary(own, _VID_A, "false")
+        assert find() is None
+        _write_summary(own, _VID_A, "true")
+        assert find() == own
+
+    def test_synthesis_only_picks_its_own_older_folder(self, tmp_path: Path):
+        base = tmp_path / LEARNING_BASE / UNIT_DIRS["learning"]
+        own = base / "2026-04-18-0800 testlist"
+        _write_learning(own / "a.md", _VID_A)
+        _write_learning(base / self.OTHER / "a.md", _VID_A)
+        os.utime(own, (1, 1))
+
+        videos, _, folder_name = _collect_existing_learning_bodies(
+            [_vid(_VID_A)], "testlist", self.NOW, vault_root=tmp_path
+        )
+
+        assert [v.video_id for v in videos] == [_VID_A]
+        assert folder_name == own.name
+
+    @pytest.mark.parametrize("title", ["testlist", "-", "0", "???", "/", chr(0x200B)])
+    def test_synthesis_only_stops_when_only_the_other_exists(self, tmp_path: Path, title: str):
+        base = tmp_path / LEARNING_BASE / UNIT_DIRS["learning"]
+        _write_learning(base / self.OTHER / "a.md", _VID_A)
+
+        with pytest.raises(click.UsageError, match="04 folder not found"):
+            _collect_existing_learning_bodies([_vid(_VID_A)], title, self.NOW, vault_root=tmp_path)
+
+    def test_synthesis_only_finds_a_category_title_and_the_newest_run(self, tmp_path: Path):
+        base = tmp_path / LEARNING_BASE / UNIT_DIRS["learning"]
+        for name in ("2026-04-18-0800 testlist", "2026-04-18-1000 testlist"):
+            _write_learning(base / name / "a.md", _VID_A)
+
+        *_, folder_name = _collect_existing_learning_bodies(
+            [_vid(_VID_A)], "category/testlist", self.NOW, vault_root=tmp_path
+        )
+
+        assert folder_name == "2026-04-18-1000 testlist"
+
+    def test_synthesis_only_stays_on_the_run_date(self, tmp_path: Path):
+        base = tmp_path / LEARNING_BASE / UNIT_DIRS["learning"]
+        _write_learning(base / "2026-04-17-1000 testlist" / "a.md", _VID_A)
+
+        with pytest.raises(click.UsageError, match="04 folder not found"):
+            _collect_existing_learning_bodies(
+                [_vid(_VID_A)], "testlist", self.NOW, vault_root=tmp_path
+            )

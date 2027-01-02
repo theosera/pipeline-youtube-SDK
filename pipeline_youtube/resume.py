@@ -8,7 +8,6 @@ reprocessing.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -16,38 +15,15 @@ from pathlib import Path
 import click
 
 from .checkpoint import extract_trusted_video_id, read_trusted_video_id
-from .obsidian import format_playlist_folder_name
+from .obsidian import (
+    format_playlist_folder_name,
+    playlist_folder_title,
+    playlist_title_needles,
+)
 from .path_safety import ensure_safe_path
 from .pipeline import LEARNING_BASE, UNIT_DIRS
 from .playlist import VideoMeta
 from .run_result import _strip_frontmatter
-
-# Playlist folders are named "YYYY-MM-DD-HHmm <title>" (legacy runs omit HHmm).
-# The match covers the date (and time when present); the rest is the title.
-#
-# The trailing lookahead is what makes this a *prefix* rather than a substring:
-# without it `2026-04-18testlist` matches, and `_folder_title` then reports
-# "testlist" for a directory the pipeline never created.
-_DATED_FOLDER_RE = re.compile(r"(\d{4}-\d{2}-\d{2})(?:-(\d{4}))?(?=\s|$)")
-
-
-def _dated_folder_match(folder_name: str) -> re.Match[str] | None:
-    """Match a pipeline-created folder prefix, or None when the name is not one.
-
-    The regex only fixes the *shape*; a folder called ``2026-00-00 testlist``
-    still matches it and sorts before today, so it would reach the earlier-day
-    tier. Parsing the captured date and time is what rejects that.
-    """
-    match = _DATED_FOLDER_RE.match(folder_name)
-    if match is None:
-        return None
-    try:
-        datetime.strptime(match.group(1), "%Y-%m-%d")
-        if match.group(2) is not None:
-            datetime.strptime(match.group(2), "%H%M")
-    except ValueError:
-        return None
-    return match
 
 
 def _parse_run_timestamp(run_timestamp: str | None) -> datetime:
@@ -331,8 +307,8 @@ def _unit_folder_candidates(base: Path, playlist_title: str, run_date: datetime)
     """Yield likely playlist folders holding unit files.
 
     Order: canonical, then same-day folders (newest first), then folders from
-    earlier days (newest first). Matching is by sanitized title substring
-    (mirrors `_find_learning_folder` heuristics).
+    earlier days (newest first). Every folder but the canonical one must carry
+    exactly this playlist's title (see ``playlist_title_needles``).
 
     The earlier-day tier is what makes Phase 3 work across midnight. The
     workflow is "Phase 1 → a human reads 02_Summary.md → Phase 3", and that
@@ -340,18 +316,14 @@ def _unit_folder_candidates(base: Path, playlist_title: str, run_date: datetime)
     reports "no 02_Summary.md found" for work that is sitting right there.
     Same-day is offered first, and only folders *older* than ``run_date`` are
     considered, so a stray future-dated folder (clock skew, a hand-typed
-    ``--run-timestamp``) can never outrank today's run. Historical folders must
-    also match the title exactly — see the comment on that tier below.
+    ``--run-timestamp``) can never outrank today's run.
     """
-    from .obsidian import _strip_playlist_category_prefix, sanitize_title_for_filename
-
     canonical_name = format_playlist_folder_name(run_date, playlist_title)
     yield base / canonical_name
 
     date_prefix = run_date.strftime("%Y-%m-%d")
-    display_title = _strip_playlist_category_prefix(playlist_title)
-    title_needle = sanitize_title_for_filename(display_title)
-    if not title_needle:
+    title_needles = playlist_title_needles(playlist_title)
+    if not title_needles:
         return
     try:
         matches = [
@@ -359,60 +331,21 @@ def _unit_folder_candidates(base: Path, playlist_title: str, run_date: datetime)
             for child in base.iterdir()
             if (
                 child.is_dir()
-                # Require a real YYYY-MM-DD prefix rather than any directory:
-                # widening past today must not start matching unrelated folders
-                # that merely share a word with the playlist title.
-                and _dated_folder_match(child.name)
+                and playlist_folder_title(child.name) in title_needles
                 and child.name != canonical_name
             )
         ]
     except OSError:
         return
-    # The title test belongs to each tier, not to this pre-filter: the two tiers
-    # compare differently (substring vs exact) and a shared raw-substring gate
-    # here would reject a legacy folder before the exact tier could sanitize it.
-    #
     # iterdir() order is filesystem-dependent, so with two Phase 1 runs on one
     # day the caller could silently get either. Folder names start with
     # YYYY-MM-DD-HHmm, so a descending name sort puts the newest run first —
     # the one the operator most likely just reviewed.
     matches.sort(key=lambda child: child.name, reverse=True)
-    yield from (
-        child
-        for child in matches
-        if child.name.startswith(date_prefix) and title_needle in child.name
-    )
+    yield from (child for child in matches if child.name.startswith(date_prefix))
     # Earlier days last, so a same-day reviewed summary always wins. The date is
     # a fixed-width YYYY-MM-DD prefix, so a string compare orders it.
-    #
-    # Historical folders are held to an *exact* title match, unlike the same-day
-    # tier's substring rule. Substring matching is safe within one day because a
-    # run only just created those folders; across all of history it would admit
-    # a different playlist whose title merely contains this one — resuming
-    # "Python" would accept "2026-04-17-0900 Python Advanced", and if that run
-    # covered the same video its reviewed summary (and, via the pinned lookup,
-    # its captures) would be consumed instead.
-    yield from (
-        child
-        for child in matches
-        if child.name[:10] < date_prefix and _folder_title(child.name) == title_needle
-    )
-
-
-def _folder_title(folder_name: str) -> str:
-    """Return a playlist folder's sanitized title, stripped of its date prefix.
-
-    Folder names are ``YYYY-MM-DD-HHmm <title>``; runs from before the HHmm fix
-    use ``YYYY-MM-DD <title>``. Sanitizing keeps this comparable with a needle
-    built from a live playlist title even when the folder on disk predates the
-    concealment defenses.
-    """
-    match = _dated_folder_match(folder_name)
-    if match is None:
-        return ""
-    from .obsidian import sanitize_title_for_filename
-
-    return sanitize_title_for_filename(folder_name[match.end() :].strip())
+    yield from (child for child in matches if child.name[:10] < date_prefix)
 
 
 def _videos_from_learning_folder(folder_name: str) -> list[VideoMeta]:
@@ -454,25 +387,15 @@ def _collect_existing_learning_bodies(
     learning_dir = base_dir / preferred
     folder_name = preferred
 
-    if not learning_dir.exists() and base_dir.exists():
-        # Fallback: match any sibling folder that begins with today's YYYY-MM-DD
-        # and contains the sanitized playlist title as a substring. Handles
-        # both the new YYYY-MM-DD HHmm <title> format and the legacy
-        # YYYY-MM-DD <title> format from runs before the HHmm fix.
-        from .obsidian import sanitize_title_for_filename
-
+    if not learning_dir.exists():
+        # Fallback: the newest run of this playlist on the same day.
         date_prefix = run_time.strftime("%Y-%m-%d")
-        title_needle = sanitize_title_for_filename(playlist_title)
-        candidates = [
-            p
-            for p in base_dir.iterdir()
-            if p.is_dir() and p.name.startswith(date_prefix) and title_needle in p.name
-        ]
-        if candidates:
-            candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-            learning_dir = candidates[0]
-            folder_name = learning_dir.name
-            click.echo(f"(fallback: using legacy folder {folder_name!r})")
+        for candidate in _unit_folder_candidates(base_dir, playlist_title, run_time):
+            if candidate.name.startswith(date_prefix) and candidate.exists():
+                learning_dir = candidate
+                folder_name = learning_dir.name
+                click.echo(f"(fallback: using folder {folder_name!r})")
+                break
 
     if not learning_dir.exists():
         raise click.UsageError(
