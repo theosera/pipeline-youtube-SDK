@@ -141,7 +141,10 @@ def test_video_title_removes_terminal_controls(render_title):
     [
         pytest.param("日本語 title", "日本語 title", id="ordinary"),
         pytest.param("", "", id="empty"),
-        pytest.param("a\tb\nc", "a\tb\nc", id="keep-tabs-and-newlines"),
+        pytest.param("a\tb\nc", "a b c", id="tab-and-newline"),
+        pytest.param("before\rafter", "before after", id="carriage-return"),
+        pytest.param("before\r\n\r\nafter", "before after", id="run-of-breaks"),
+        pytest.param("a\x9b31mb\x9d0;t\x9cc\x85d", "a31mb0;tcd", id="8-bit-controls"),
         pytest.param("題" * 300 + "overflow", "題" * 300, id="limit-300"),
     ],
 )

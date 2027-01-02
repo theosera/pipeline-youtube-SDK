@@ -22,6 +22,7 @@ from __future__ import annotations
 import re
 import sys
 
+from pipeline_youtube.sanitize import sanitize_for_terminal
 from pipeline_youtube.transcript.base import TranscriptNotAvailable
 from pipeline_youtube.transcript.innertube import (
     _default_fetch_player_json,
@@ -42,6 +43,11 @@ def _video_id(arg: str) -> str:
     return m.group(1)
 
 
+def _show(text: str | None) -> str:
+    """Text from YouTube as one line that is safe to print."""
+    return sanitize_for_terminal(text, context="verify_innertube")
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         sys.exit("usage: verify_innertube.py <video_id_or_url> [lang ...]")
@@ -53,36 +59,36 @@ def main(argv: list[str]) -> int:
     try:
         payload = _default_fetch_player_json(video_id, languages, 20.0)
     except TranscriptNotAvailable as e:
-        print(f"[player] FAILED: {e}")
+        print(f"[player] FAILED: {_show(str(e))}")
         print("  → tier 0 would fall through to youtube-transcript-api, then Whisper.")
         return 1
     tracks = _extract_caption_tracks(payload)
     print(f"[player] OK — {len(tracks)} caption track(s):")
     for t in tracks:
         kind = "asr" if t.get("kind") == "asr" else "manual"
-        print(f"    {t.get('languageCode'):<8} {kind}")
+        print(f"    {_show(t.get('languageCode')):<8} {kind}")
     if not tracks:
         print("  → no captions on this video; tier 0 yields to Whisper.")
         return 1
     chosen = _select_track(tracks, languages)
     if chosen is not None:
         kind = "asr" if chosen.get("kind") == "asr" else "manual"
-        print(f"[select] -> {chosen.get('languageCode')} ({kind})")
+        print(f"[select] -> {_show(chosen.get('languageCode'))} ({kind})")
 
     # Step 2: full fetch (timedtext GET + parse).
     try:
         result = fetch_innertube(video_id, languages)
     except TranscriptNotAvailable as e:
-        print(f"[fetch] FAILED at timedtext/parse: {e}")
+        print(f"[fetch] FAILED at timedtext/parse: {_show(str(e))}")
         return 1
 
     print(
-        f"[fetch] OK — source={result.source} language={result.language} "
+        f"[fetch] OK — source={result.source} language={_show(result.language)} "
         f"snippets={len(result.snippets)}"
     )
     for s in result.snippets[:5]:
         mm, ss = divmod(int(s.start), 60)
-        print(f"    [{mm:02d}:{ss:02d}] {s.text}")
+        print(f"    [{mm:02d}:{ss:02d}] {_show(s.text)}")
     print("RESULT: tier-0 InnerTube works on this machine ✅")
     return 0
 

@@ -16,6 +16,7 @@ import click
 from .cli_types import CliRequest, ResolvedInput, Runtime
 from .genres import CODE_BEARING_GENRES, classify_playlist_genre
 from .playlist import fetch_metadata
+from .sanitize import sanitize_for_terminal
 
 
 def resolve_input(request: CliRequest, runtime: Runtime) -> ResolvedInput:
@@ -61,7 +62,8 @@ def resolve_input(request: CliRequest, runtime: Runtime) -> ResolvedInput:
             playlist_title, videos, model=runtime.models["router"], cache=runtime.cache
         )
         code_bearing = genre in CODE_BEARING_GENRES
-        click.echo(f"genre: {genre.value} (code_bearing={code_bearing}) — {genre_rationale[:120]}")
+        rationale = sanitize_for_terminal(genre_rationale, 120, context="genre.rationale")
+        click.echo(f"genre: {genre.value} (code_bearing={code_bearing}) — {rationale}")
 
     return ResolvedInput(
         videos=videos,
