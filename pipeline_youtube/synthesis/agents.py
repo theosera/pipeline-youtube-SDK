@@ -416,12 +416,16 @@ def call_beta(
         )
     reflexion = ""
     if missing_topic_ids:
+        import json
+
         # Include only IDs so the feedback is compact; β already has the
         # full topic context in the primary prompt block.
-        ids_txt = ", ".join(missing_topic_ids)
+        # The IDs come from α's output, so they go in as data like the topics do.
+        ids_json = json.dumps(missing_topic_ids, ensure_ascii=False)
         reflexion = (
             "\n\n## エラー: 前回の章立てに漏れがあります\n"
-            f"以下のトピック ID がどの章にも含まれていません: **{ids_txt}**。\n"
+            "次のデータ (JSON 配列) のトピック ID が、どの章にも含まれていません。\n\n"
+            f"{wrap_untrusted(ids_json)}\n\n"
             "関連性の高い既存の章にこれらを統合するか、必要であれば新しい章を追加して、"
             "**全トピックを必ずどこかの章がカバーする** JSON を再出力してください。"
         )
