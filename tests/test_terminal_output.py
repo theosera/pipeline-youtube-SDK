@@ -12,7 +12,11 @@ from pipeline_youtube.genres import Genre
 from pipeline_youtube.pipeline import NoteReservations
 from pipeline_youtube.playlist import VideoMeta
 from pipeline_youtube.run_result import VideoRunResult
-from pipeline_youtube.sanitize import sanitize_for_terminal, sanitize_untrusted_text
+from pipeline_youtube.sanitize import (
+    print_exception_for_terminal,
+    sanitize_for_terminal,
+    sanitize_untrusted_text,
+)
 from pipeline_youtube.services.cache import Cache
 from pipeline_youtube.stages import handson as handson_stage
 from pipeline_youtube.stages.capture import CaptureResult
@@ -216,3 +220,16 @@ class TestVerifyInnertube:
         monkeypatch.setattr(verify_innertube, step, fail)
         assert verify_innertube.main([VIDEO.video_id]) == 1
         assert SAFE in shown()
+
+
+def test_traceback_is_one_write(monkeypatch):
+    """Videos run in parallel, so a traceback written in parts could mix with another one."""
+    writes = []
+    monkeypatch.setattr("sys.stderr", SimpleNamespace(write=writes.append, flush=lambda: None))
+    try:
+        raise RuntimeError("first\nsecond")
+    except RuntimeError:
+        print_exception_for_terminal()
+    assert len(writes) == 1
+    assert writes[0].endswith("| second\n")
+    assert all(line.startswith("| ") for line in writes[0].splitlines())

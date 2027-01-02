@@ -108,10 +108,12 @@ def print_exception_for_terminal() -> None:
     """``traceback.print_exc()`` for an error whose text may come from outside.
 
     Every line gets a mark, so that a line break in the error text cannot start
-    a line that looks like the pipeline's own output.
+    a line that looks like the pipeline's own output. The text is written in one
+    call, so that two videos failing at the same time do not mix their lines.
     """
-    for line in traceback.format_exc().rstrip("\n").split("\n"):
-        print(f"| {sanitize_for_terminal(line, context='traceback')}", file=sys.stderr)
+    lines = traceback.format_exc().rstrip("\n").split("\n")
+    text = "".join(f"| {sanitize_for_terminal(line, context='traceback')}\n" for line in lines)
+    sys.stderr.write(text)
 
 
 def wrap_untrusted(content: str) -> str:
